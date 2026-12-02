@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  头部那条细进度：已完成 / 总数。
+
+  形状（圆角）在这里定，颜色交给 progressTint / progressBackgroundTint：
+  实测把半透明颜色写进 drawable、再叠一层带 alpha 的 tint，透明度会被乘两次，
+  轨道只剩 ~9% 不透明，在米色底上等于看不见。所以 drawable 里写不透明色，
+  真正的透明度只由 XML 里那一层 tint 决定。
+
+  这样深浅两套主题共用一份 drawable，不用在 RemoteViews 里动态换
+  progressDrawable（那玩意儿不在白名单里，换了会直接抛异常）。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background">
+        <shape android:shape="rectangle">
+            <solid android:color="#FF7A9C8A" />
+            <corners android:radius="2dp" />
+        </shape>
+    </item>
+    <item android:id="@android:id/progress">
+        <clip>
+            <shape android:shape="rectangle">
+                <solid android:color="#FF7A9C8A" />
+                <corners android:radius="2dp" />
+            </shape>
+        </clip>
+    </item>
+</layer-list>

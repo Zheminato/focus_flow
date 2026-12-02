@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  中尺寸小组件（4×2）：今日计划。
+
+  只列「还没做完」的：桌面上想知道的是「今天还剩什么」，把做过的再列一遍没有意义。
+  版式分四层：标题行（竖条 + 标题 + 计数胶囊）→ 进度细线 → 计划行 → 底部留白。
+  行高按内容走（minHeight 28dp），不再用 layout_weight 平分：
+  只有一条计划时，权重会把唯一一行垂直居中，上下各留一大片白，
+  看起来像「没加载出来」。现在行都贴着进度线往下排，空白集中在底部。
+
+  仍然遵守 RemoteViews 白名单：只有 LinearLayout / TextView / ImageView / ProgressBar。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_plans_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_plans_light"
+    android:orientation="vertical"
+    android:paddingStart="13dp"
+    android:paddingTop="12dp"
+    android:paddingEnd="13dp"
+    android:paddingBottom="10dp">
+
+    <!-- 标题行 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_plans_accent"
+            android:layout_width="3dp"
+            android:layout_height="11dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/widget_accent_bar" />
+
+        <TextView
+            android:id="@+id/widget_plans_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:letterSpacing="0.04"
+            android:maxLines="1"
+            android:text="@string/widget_plans_title"
+            android:textColor="#4C6A5A"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_plans_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/widget_chip_sage"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:paddingStart="7dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="2dp"
+            android:text="@string/widget_plans_count_default"
+            android:textColor="#4C6A5A"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 已完成 / 总数 -->
+    <ProgressBar
+        android:id="@+id/widget_plans_bar"
+        style="@android:style/Widget.Material.ProgressBar.Horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginTop="9dp"
+        android:max="100"
+        android:progress="0"
+        android:progressBackgroundTint="#8C7A9C8A"
+        android:progressDrawable="@drawable/widget_plans_progress"
+        android:progressTint="#7A9C8A" />
+
+    <!-- 计划行：空状态时整块隐藏 -->
+    <LinearLayout
+        android:id="@+id/widget_plans_rows"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="5dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/widget_plan_row_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="28dp"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_plan_ring_1"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginEnd="9dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_widget_ring" />
+
+            <TextView
+                android:id="@+id/widget_plan_time_1"
+                android:layout_width="40dp"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="#C1735F"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_plan_line_1"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_plans_empty"
+                android:textColor="#2B332D"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_plan_row_2"
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="28dp"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_plan_ring_2"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginEnd="9dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_widget_ring" />
+
+            <TextView
+                android:id="@+id/widget_plan_time_2"
+                android:layout_width="40dp"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="#C1735F"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_plan_line_2"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="#2B332D"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_plan_row_3"
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="28dp"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_plan_ring_3"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginEnd="9dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_widget_ring" />
+
+            <TextView
+                android:id="@+id/widget_plan_time_3"
+                android:layout_width="40dp"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="#C1735F"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_plan_line_3"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="#2B332D"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 空状态 / 全部完成 -->
+    <LinearLayout
+        android:id="@+id/widget_plans_empty"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="26dp"
+            android:layout_height="26dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_widget_check" />
+
+        <TextView
+            android:id="@+id/widget_plans_empty_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="@string/widget_plans_empty"
+            android:textColor="#2B332D"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/widget_plans_empty_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="@string/widget_plans_empty_hint"
+            android:textColor="#7C8880"
+            android:textSize="11sp" />
+    </LinearLayout>
+    <!-- 底部出口：有内容时才显示，给卡片一个收尾 -->
+    <TextView
+        android:id="@+id/widget_plans_footer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/widget_plans_footer"
+        android:textColor="#B34C6A5A"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+</LinearLayout>

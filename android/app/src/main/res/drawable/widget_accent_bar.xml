@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 标题左侧的小竖条：给卡片一点编排感，比纯文字开头有精神 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#6E9080" />
+    <corners android:radius="2dp" />
+</shape>

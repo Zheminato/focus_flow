@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 摆烂文学风格下的桌面名称：桌面图标、应用列表、系统设置中显示 -->
+    <string name="app_name">专注不了一点</string>
+    <!-- 简约理性风格下的桌面名称（坐看云起时） -->
+    <string name="app_name_serene">坐看云起时</string>
+
+    <!-- 通知栏计时。通道名会随文案风格在运行时覆盖，这里只是首次创建前的兜底。 -->
+    <string name="timer_channel_name">计时</string>
+    <string name="timer_channel_description">计时进行中显示当前进度，可在此暂停或结束</string>
+    <string name="timer_action_pause">暂停</string>
+    <string name="timer_action_resume">继续</string>
+    <string name="timer_action_finish">结束</string>
+
+    <!-- 桌面小组件 -->
+    <string name="widget_timer_label">FocusFlow 计时</string>
+    <string name="widget_overview_label">FocusFlow 今日概览</string>
+    <string name="widget_plans_label">FocusFlow 今日计划</string>
+    <string name="widget_description_timer">当前计时项与状态，可直接暂停或继续</string>
+    <string name="widget_description_overview">今日专注时长与目标进度</string>
+    <string name="widget_description_plans">今天还剩哪几件计划没做</string>
+
+    <!-- 小组件兜底文案：桌面预览、刚添加、应用还没启动过时显示这一套。
+         一旦应用推送了真实状态（含 Minimal / Lazy 两套文案），会被覆盖。 -->
+    <string name="widget_default_title">还没有在计时</string>
+    <string name="widget_default_status">点一下开始</string>
+    <string name="widget_default_clock">--:--</string>
+    <string name="widget_default_action">开始</string>
+    <string name="widget_today_label">今日专注</string>
+    <string name="widget_default_today_value">0 分钟</string>
+    <string name="widget_default_goal">还没有设置目标</string>
+    <string name="widget_open_glyph">›</string>
+
+    <!-- 今日计划组件兜底：应用还没推过状态时显示 -->
+    <string name="widget_plans_title">今日计划</string>
+    <string name="widget_plans_count_default">0/0</string>
+    <string name="widget_plans_empty">今天还没有安排</string>
+    <string name="widget_plans_empty_hint">点一下安排今天</string>
+    <string name="widget_plans_done_hint">点一下看看今天做了什么</string>
+    <string name="widget_plans_footer">查看全部 ›</string>
+</resources>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  「今日计划」组件底：暖米色渐变。
+
+  和其它两个组件用的纯白底不一样：桌面上那张纯白卡在照片壁纸上会显得很平，
+  换成向 App 背景色（#F7F5EF）靠的暖白，再压一层从上到下的极浅渐变，
+  卡片就有「纸」的质感而不会抢壁纸。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:endColor="#F8F1E3"
+        android:startColor="#FFFDF7" />
+    <corners android:radius="22dp" />
+    <stroke
+        android:width="1dp"
+        android:color="#1F8C7A5E" />
+</shape>

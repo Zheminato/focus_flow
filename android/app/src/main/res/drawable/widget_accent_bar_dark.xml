@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深色下的小竖条：提亮一档，否则在黑底上看不出来 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#9BBAA6" />
+    <corners android:radius="2dp" />
+</shape>

@@ -1,0 +1,92 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+
+# Symbolication related
+app.*.symbols
+
+# Obfuscation related
+app.*.map.json
+
+# Android Studio will place build artifacts here
+/android/app/debug
+/android/app/profile
+/android/app/release
+
+# Widget Preview related
+.widget_preview/
+
+# 真机调试时的临时截图与导出文件（.wb_ 前缀），不作为交付物入库
+/.wb_*
+
+# Release 签名：真实凭据与 keystore 一律不入库
+/android/key.properties
+/android/**/*.jks
+/android/**/*.keystore
+*.jks
+*.keystore
+*.pfx
+*.p12
+
+# 环境变量与本地凭据
+.env
+.env.*
+
+# 用户本地数据：数据库、备份、日志都不入库
+*.db
+*.sqlite
+*.sqlite3
+FocusFlow_Backup_*.json
+*.focusflow.json
+
+# 本地临时目录（构建脚本产物、自动化截图）
+.tmp/
+
+# 本地开发过程记录（含本机路径与调试细节），不作为项目内容入库
+.workbuddy/
+
+# V0.5.0 之前的开发报告仅本地留存，不入库
+/docs/开发报告-V0.3.0.md
+/docs/开发报告-V0.3.1.md
+/docs/开发报告-V0.4.0.md
+/docs/设计-V0.4.0-实施方案.md
+/docs/GitHub发布报告-V1.0.0.md
+/审计报告-V0.3.0.md
+/开发报告-V0.2.0.md
+/开发报告.md
+
+# 历史开发走查截图仅本地留存；仓库只保留 docs/screenshots/android 下的展示图
+/docs/screenshots/*.png
+/docs/screenshots/v0*/
+/docs/screenshots/v1.0.0/

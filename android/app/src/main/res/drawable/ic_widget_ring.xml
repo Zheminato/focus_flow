@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 计划行左侧的「未完成」小圆圈。空心比实心更像待办。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,4a8,8 0 1,0 0,16a8,8 0 1,0 0,-16z"
+        android:strokeColor="#B37A9C8A"
+        android:strokeWidth="1.7" />
+</vector>

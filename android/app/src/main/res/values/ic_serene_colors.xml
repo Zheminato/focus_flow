@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 「坐看云起时」图标底色：与 SVG 的白色底一致 -->
+    <color name="ic_serene_background">#FFFFFF</color>
+</resources>

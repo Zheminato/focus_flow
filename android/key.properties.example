@@ -1,0 +1,9 @@
+# 把本文件复制为 android/key.properties 并填入真实值。
+# key.properties 与 keystore 文件都已在 .gitignore 中，禁止提交。
+#
+# storeFile 的路径相对 android/app 目录：
+#   storeFile=../app/release-keystore.jks  ->  android/app/release-keystore.jks
+storePassword=change-me
+keyPassword=change-me
+keyAlias=focusflow
+storeFile=../app/release-keystore.jks

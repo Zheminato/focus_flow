@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态栏小图标：必须是纯色剪影，系统只取 alpha 通道。
+     画的是一个秒表轮廓（圆 + 指针 + 顶部按钮），48dp 下保持清晰。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFFFF">
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M15.5,1.5h-7v2h7V1.5zM19.03,5.39l1.42,-1.42 -1.06,-1.06 -1.45,1.45A8.96,8.96 0,0 0,12 2.5a9,9 0,1 0,9 9c0,-1.87 -0.57,-3.6 -1.54,-5.04zM12,20.5a7.5,7.5 0,1 1,0 -15,7.5 7.5,0 0,1 0,15z" />
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M12.75,8.5h-1.5v5.24l3.94,2.36 0.76,-1.29 -3.2,-1.9V8.5z" />
+</vector>
