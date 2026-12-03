@@ -82,6 +82,7 @@ class _MainShellState extends State<MainShell> {
         final bool tablet = screen.shortestSide >= 700;
         final bool wide = constraints.maxWidth >= 1024;
         final Widget content = MainShellScope(
+          hasBottomNav: !tablet,
           onSelect: _select,
           child: _PhoneBody(
             index: _currentIndex,
@@ -157,60 +158,75 @@ class _PhoneBody extends StatelessWidget {
       body: Stack(
         children: <Widget>[
           Positioned.fill(
-            child: FadeIndexedStack(
-              index: index,
-              children: const <Widget>[
-                HomePage(),
-                PlansPage(),
-                QuadrantsPage(),
-                InboxPage(),
-                TasksPage(),
-              ],
-            ),
-          ),
-          if (showBottomNav)
-            Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: IgnorePointer(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Container(
-                    height: 34,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          palette.background.withValues(alpha: 0),
-                          palette.background,
-                        ],
-                      ),
-                    ),
-                  ),
-                  Container(
-                    height: MediaQuery.viewPaddingOf(context).bottom + 78,
-                    color: palette.background,
-                  ),
+            // 内容区整体上缩到导航栏之上。
+            //
+            // 只给页面 ListView 加底部 padding 是不够的：内容不到一屏时
+            // ListView 根本不滚动，padding 形同虚设，最后一张卡片照样被
+            // 悬浮导航栏压住（计划页的「这一天还没有计划」就是这么被遮的）。
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: showBottomNav
+                    ? MediaQuery.viewPaddingOf(context).bottom + 78
+                    : 0,
+              ),
+              child: FadeIndexedStack(
+                index: index,
+                children: const <Widget>[
+                  HomePage(),
+                  PlansPage(),
+                  QuadrantsPage(),
+                  InboxPage(),
+                  TasksPage(),
                 ],
               ),
             ),
           ),
           if (showBottomNav)
             Positioned(
-            left: 16,
-            right: 16,
-            bottom: 0,
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: FloatingNavBar(currentIndex: index, onSelected: onSelected),
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      height: 34,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: <Color>[
+                            palette.background.withValues(alpha: 0),
+                            palette.background,
+                          ],
+                        ),
+                      ),
+                    ),
+                    Container(
+                      height: MediaQuery.viewPaddingOf(context).bottom + 78,
+                      color: palette.background,
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
+          if (showBottomNav)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 0,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: FloatingNavBar(
+                    currentIndex: index,
+                    onSelected: onSelected,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -250,25 +266,30 @@ class _ExpandedSidebar extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
                             Padding(
-                              padding: const EdgeInsets.only(left: 10, bottom: 28),
+                              padding: const EdgeInsets.only(
+                                left: 10,
+                                bottom: 28,
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
                                   Text(
                                     copy.appNameCn,
-                                    style: Theme.of(context).textTheme.titleLarge,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleLarge,
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
                                     'FocusFlow',
-                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: palette.textTertiary,
-                                    ),
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(color: palette.textTertiary),
                                   ),
                                 ],
                               ),
                             ),
-                            for (final AppDestination d in AppDestination.values)
+                            for (final AppDestination d
+                                in AppDestination.values)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 6),
                                 child: Semantics(
@@ -289,13 +310,17 @@ class _ExpandedSidebar extends StatelessWidget {
                                         child: Row(
                                           children: <Widget>[
                                             Icon(
-                                              index == d.index ? d.activeIcon : d.icon,
+                                              index == d.index
+                                                  ? d.activeIcon
+                                                  : d.icon,
                                               color: index == d.index
                                                   ? scheme.primary
                                                   : palette.textSecondary,
                                             ),
                                             const SizedBox(width: 14),
-                                            Expanded(child: Text(copy.navLabel(d))),
+                                            Expanded(
+                                              child: Text(copy.navLabel(d)),
+                                            ),
                                           ],
                                         ),
                                       ),
@@ -310,7 +335,8 @@ class _ExpandedSidebar extends StatelessWidget {
                           child: TextButton.icon(
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (BuildContext context) => const SettingsPage(),
+                                builder: (BuildContext context) =>
+                                    const SettingsPage(),
                               ),
                             ),
                             icon: const Icon(Icons.settings_outlined),
@@ -335,20 +361,32 @@ class MainShellScope extends InheritedWidget {
   const MainShellScope({
     super.key,
     required this.onSelect,
+    required this.hasBottomNav,
     required super.child,
   });
 
   final ValueChanged<int> onSelect;
 
+  /// 当前内容区是否已经为底部导航（含系统手势区）留过白。
+  ///
+  /// 页面内的悬浮条用它决定还要不要再加一次安全区：手机上内容区已经避开
+  /// 导航栏，再加 viewPadding 就会把计时条抬得过高；平板上没有底栏，才需要
+  /// 自己避开手势区。
+  final bool hasBottomNav;
+
   static void goTo(BuildContext context, AppDestination destination) {
-    final MainShellScope? scope =
-        context.getInheritedWidgetOfExactType<MainShellScope>();
+    final MainShellScope? scope = context
+        .getInheritedWidgetOfExactType<MainShellScope>();
     scope?.onSelect(destination.index);
   }
 
+  static bool hasBottomNavOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<MainShellScope>()?.hasBottomNav ??
+      false;
+
   @override
   bool updateShouldNotify(MainShellScope oldWidget) =>
-      onSelect != oldWidget.onSelect;
+      onSelect != oldWidget.onSelect || hasBottomNav != oldWidget.hasBottomNav;
 }
 
 /// 保留所有子页面状态的分页容器，并在切换时做一次淡入。
@@ -406,10 +444,7 @@ class _FadeIndexedStackState extends State<FadeIndexedStack>
         sizing: StackFit.expand,
         children: <Widget>[
           for (int i = 0; i < widget.children.length; i++)
-            TickerMode(
-              enabled: i == widget.index,
-              child: widget.children[i],
-            ),
+            TickerMode(enabled: i == widget.index, child: widget.children[i]),
         ],
       ),
     );

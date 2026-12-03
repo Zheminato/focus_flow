@@ -5,15 +5,22 @@ import 'package:sqflite/sqflite.dart';
 import '../../shared/models/focus_session.dart';
 import '../../shared/models/inbox_note.dart';
 import '../../shared/models/plan_entry.dart';
+import '../../shared/models/plan_series.dart';
+import '../../shared/models/recurrence_rule.dart';
 import '../../shared/models/task_item.dart';
+import '../../shared/models/tag.dart';
 import '../../shared/models/task_timer_config.dart';
 import '../../shared/models/timer_group.dart';
+import '../../shared/models/timer_template.dart';
 import '../database/focus_flow_database.dart';
 import '../repositories/sqlite_focus_session_repository.dart';
 import '../repositories/sqlite_note_repository.dart';
 import '../repositories/sqlite_plan_repository.dart';
+import '../repositories/sqlite_plan_series_repository.dart';
+import '../repositories/sqlite_tag_repository.dart';
 import '../repositories/sqlite_task_repository.dart';
 import '../repositories/sqlite_timer_group_repository.dart';
+import '../repositories/sqlite_timer_template_repository.dart';
 import 'sync_change_log.dart';
 import 'sync_snapshot.dart';
 
@@ -43,6 +50,9 @@ class SyncStore {
     required this.notes,
     required this.groups,
     required this.sessions,
+    this.tags,
+    this.planSeries,
+    this.templates,
   });
 
   final FocusFlowDatabase database;
@@ -52,9 +62,26 @@ class SyncStore {
   final SqliteTimerGroupRepository groups;
   final SqliteFocusSessionRepository sessions;
 
+  /// V1.1.0 新增的三类实体。可选是为了让「只有基础数据」的旧调用方
+  /// 与测试不用改构造；正式启动时一定会传。
+  final SqliteTagRepository? tags;
+  final SqlitePlanSeriesRepository? planSeries;
+  final SqliteTimerTemplateRepository? templates;
+
   /// 把 V0.6.0 已有业务数据补进同步队列；只补缺失项，不改变既有版本。
   Future<void> bootstrap() async {
     await database.db.transaction((Transaction txn) async {
+      for (final Tag item in tags?.readAllScopes() ?? const <Tag>[]) {
+        await _bootstrapOne(txn, 'tags', item.id, item.toJson());
+      }
+      for (final TimerTemplate item
+          in templates?.readAll() ?? const <TimerTemplate>[]) {
+        await _bootstrapOne(txn, 'timerTemplates', item.id, item.toJson());
+      }
+      for (final PlanSeries item
+          in planSeries?.readAll() ?? const <PlanSeries>[]) {
+        await _bootstrapOne(txn, 'planSeries', item.id, item.toJson());
+      }
       for (final TaskItem item in tasks.readAll()) {
         await _bootstrapOne(txn, 'tasks', item.id, item.toJson());
       }
@@ -167,6 +194,10 @@ class SyncStore {
       int deleted = 0;
       int conflicts = 0;
       final List<SyncEntity> ordered = <SyncEntity>[
+        // 被引用的实体先落地：标签要在任务之前，系列要在计划之前
+        ...remote.entities.where((SyncEntity e) => e.kind == 'tags'),
+        ...remote.entities.where((SyncEntity e) => e.kind == 'planSeries'),
+        ...remote.entities.where((SyncEntity e) => e.kind == 'timerTemplates'),
         ...remote.entities.where((SyncEntity e) => e.kind == 'tasks'),
         ...remote.entities.where((SyncEntity e) => e.kind == 'plans'),
         ...remote.entities.where((SyncEntity e) => e.kind == 'notes'),
@@ -228,6 +259,9 @@ class SyncStore {
     final Object? id = p['id'];
     if (id is! String || id.isEmpty) return false;
     return switch (kind) {
+      'tags' => Tag.fromJson(p) != null,
+      'planSeries' => PlanSeries.fromJson(p) != null,
+      'timerTemplates' => TimerTemplate.fromJson(p) != null,
       'tasks' => TaskItem.fromJson(p) != null,
       'plans' => PlanEntry.fromJson(p) != null,
       'notes' => InboxNote.fromJson(p) != null,
@@ -358,7 +392,24 @@ class SyncStore {
 
   Future<void> _deleteBusiness(Transaction txn, String kind, String id) async {
     switch (kind) {
+      case 'tags':
+        await txn.delete('task_tags', where: 'tag_id = ?', whereArgs: <Object?>[id]);
+        await txn.delete('tags', where: 'id = ?', whereArgs: <Object?>[id]);
+      case 'planSeries':
+        await txn.delete(
+          'plan_exceptions',
+          where: 'series_id = ?',
+          whereArgs: <Object?>[id],
+        );
+        await txn.delete('plan_series', where: 'id = ?', whereArgs: <Object?>[id]);
+      case 'timerTemplates':
+        await txn.delete(
+          'timer_templates',
+          where: 'id = ?',
+          whereArgs: <Object?>[id],
+        );
       case 'tasks':
+        await txn.delete('task_tags', where: 'task_id = ?', whereArgs: <Object?>[id]);
         await txn.delete('tasks', where: 'id = ?', whereArgs: <Object?>[id]);
       case 'plans':
         await txn.delete('plans', where: 'id = ?', whereArgs: <Object?>[id]);
@@ -378,6 +429,55 @@ class SyncStore {
     Map<String, Object?> payload,
   ) async {
     switch (kind) {
+      case 'tags':
+        final Tag item = Tag.fromJson(payload)!;
+        await txn.insert('tags', <String, Object?>{
+          'id': item.id,
+          'name': item.name,
+          'color': item.color,
+          'scope': item.scope.name,
+          'sort_order': item.sortOrder,
+          'created_at': item.createdAt.millisecondsSinceEpoch,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      case 'planSeries':
+        final PlanSeries item = PlanSeries.fromJson(payload)!;
+        final RecurrenceRule rule = item.rule;
+        await txn.insert('plan_series', <String, Object?>{
+          'id': item.id,
+          'title': item.title,
+          'note': item.note,
+          'quadrant': item.quadrant.name,
+          'start_at': item.startAt.millisecondsSinceEpoch,
+          'end_at': item.endAt?.millisecondsSinceEpoch,
+          'all_day': item.allDay ? 1 : 0,
+          'freq': rule.freq.storageValue,
+          'step': rule.step,
+          'by_weekday': (rule.weekdays.toList()..sort()).join(','),
+          'by_month_day': rule.monthDay,
+          'until_at': rule.until?.millisecondsSinceEpoch,
+          'archived': item.archived ? 1 : 0,
+          'remind_before': item.remindBeforeMinutes,
+          'remind_due': item.remindDue ? 1 : 0,
+          'created_at': item.createdAt.millisecondsSinceEpoch,
+          'updated_at': item.updatedAt?.millisecondsSinceEpoch ?? 0,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      case 'timerTemplates':
+        final TimerTemplate item = TimerTemplate.fromJson(payload)!;
+        final TaskTimerConfig c = item.config;
+        await txn.insert('timer_templates', <String, Object?>{
+          'id': item.id,
+          'name': item.name,
+          'builtin': item.builtin ? 1 : 0,
+          'mode': c.mode.storageValue,
+          'countdown_minutes': c.countdownMinutes,
+          'focus_minutes': c.focusMinutes,
+          'short_break_minutes': c.shortBreakMinutes,
+          'long_break_minutes': c.longBreakMinutes,
+          'long_break_interval': c.longBreakInterval,
+          'target_focus_rounds': c.targetFocusRounds,
+          'sort_order': item.sortOrder,
+          'created_at': item.createdAt.millisecondsSinceEpoch,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       case 'tasks':
         final TaskItem item = TaskItem.fromJson(payload)!;
         final DateTime created = item.createdAt;
@@ -389,7 +489,19 @@ class SyncStore {
           'tag': item.tag,
           'is_done': item.isDone ? 1 : 0,
           'sort_order': created.millisecondsSinceEpoch,
+          'archived': item.archived ? 1 : 0,
+          'last_used_at': item.lastUsedAt?.millisecondsSinceEpoch,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
+        // 标签关联随任务一起写：远端带了 tagIds 就照搬，本地缺的标签会
+        // 在标签实体落地之后自动可用（merge 的顺序保证标签先写）
+        await txn.delete('task_tags', where: 'task_id = ?', whereArgs: <Object?>[item.id]);
+        for (final String tagId in item.tagIds) {
+          await txn.insert(
+            'task_tags',
+            <String, Object?>{'task_id': item.id, 'tag_id': tagId},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
         final TaskTimerConfig c = item.timerConfig;
         await txn.insert('task_timer_configs', <String, Object?>{
           'task_id': item.id,
@@ -411,6 +523,16 @@ class SyncStore {
           'quadrant': item.quadrant.name,
           'is_done': item.isDone ? 1 : 0,
           'created_at': item.createdAt.millisecondsSinceEpoch,
+          'end_at': item.endAt?.millisecondsSinceEpoch,
+          'all_day': item.allDay ? 1 : 0,
+          'scheduled': item.scheduled ? 1 : 0,
+          'series_id': item.seriesId,
+          'occurrence_key': item.occurrenceKey,
+          'is_exception': item.isException ? 1 : 0,
+          'archived': item.archived ? 1 : 0,
+          'remind_before': item.remindBeforeMinutes,
+          'remind_due': item.remindDue ? 1 : 0,
+          'updated_at': (item.updatedAt ?? item.createdAt).millisecondsSinceEpoch,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       case 'notes':
         final InboxNote item = InboxNote.fromJson(payload)!;
@@ -467,5 +589,8 @@ class SyncStore {
     await notes.reload();
     await groups.reload();
     await sessions.reload();
+    await tags?.reload();
+    await planSeries?.reload();
+    await templates?.reload();
   }
 }

@@ -9,6 +9,16 @@
     <!-- WebDAV 远程备份与同步 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 计划提醒：到点触发需要闹钟。Android 12 起精确闹钟要用户单独授权，
+         拿不到时降级为不精确闹钟（见 FocusAlarms.setAlarm）。
+         USE_EXACT_ALARM 是 Android 13 起给闹钟/计时/日历类应用的自动授权。 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- 计时结束与计划提醒的主动震动：不依赖通知渠道的横幅策略，
+         各厂商 ROM 上行为一致（到点先震一下，再落一条基本通知）。 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 开机后重排提醒：否则重启一次，第二天的提醒就全没了 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- application 的 label 只用在中性场合：通知栏头部、系统「应用信息」、
          权限弹窗。桌面名称和图标由下面两个 activity-alias 提供，最近任务的
@@ -84,6 +94,30 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User started a focus timer; keeps a single ongoing notification with pause/stop actions and a native chronometer." />
         </service>
+
+        <!-- 计划提醒 / 计时结束的系统闹钟接收器。
+             应用进程已被回收时也要能发通知，因此这里不依赖 Flutter 引擎。 -->
+        <receiver
+            android:name=".FocusAlarmReceiver"
+            android:exported="false"
+            android:directBootAware="false">
+            <intent-filter>
+                <action android:name="com.cantfocus.mobile.ALARM_TIMER_END" />
+                <action android:name="com.cantfocus.mobile.ALARM_PLAN_REMINDER" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 开机 / 应用更新后重排未到点的提醒 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true"
+            android:directBootAware="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
         <!-- 桌面小组件：小尺寸计时 / 中尺寸今日概览 / 中尺寸今日计划 -->
         <receiver

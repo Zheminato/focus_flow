@@ -7,6 +7,9 @@ import '../data/sync/http_webdav_transport.dart';
 import '../data/sync/webdav_config.dart';
 import '../data/sync/webdav_sync_service.dart';
 
+import '../features/notifications/in_app_notice.dart';
+import '../features/notifications/plan_reminder_scheduler.dart';
+import '../features/sync/application/sync_shortcut.dart';
 import '../features/timer/application/surface_scope.dart';
 import '../features/timer/application/timer_controller.dart';
 import '../features/timer/application/timer_scope.dart';
@@ -69,7 +72,8 @@ class _FocusFlowAppState extends State<FocusFlowApp>
   late final ThemeController _themeController =
       widget.themeController ?? ThemeController();
 
-  late final TimerController _timerController = widget.timerController ??
+  late final TimerController _timerController =
+      widget.timerController ??
       TimerController(
         store: PrefsTimerStateStore(),
         onSessionFinished: _recordSession,
@@ -95,6 +99,14 @@ class _FocusFlowAppState extends State<FocusFlowApp>
     isDark: _isDark,
   );
 
+  /// 应用内轻提示（计时结束 / 计划提醒）
+  final NoticeCenter _notices = NoticeCenter();
+
+  /// 计划提醒的系统闹钟排程
+  late final PlanReminderScheduler _reminders = PlanReminderScheduler(
+    _surfaces.channel,
+  );
+
   late final WebDavSyncService _syncService = WebDavSyncService(
     state: _appState,
     configStore: WebDavConfigStore(),
@@ -106,13 +118,21 @@ class _FocusFlowAppState extends State<FocusFlowApp>
       _themeController.load();
     },
   );
+
+  /// 各页面工具栏上的同步按钮共用这一份状态：
+  /// 没配置 WebDAV 时按钮不出现，点一下就跑现有的 [WebDavSyncService.sync]
+  late final SyncShortcut _syncShortcut = SyncShortcut(
+    WebDavConfigStore(),
+    _syncService,
+  );
   Timer? _autoSyncTimer;
   bool _autoSyncEnabled = false;
   DateTime? _suppressAutoSyncUntil;
 
   Future<void> _initializeAutoSync() async {
     final config = await WebDavConfigStore().load();
-    _autoSyncEnabled = config.autoSync && config.isConfigured && _appState.canSync;
+    _autoSyncEnabled =
+        config.autoSync && config.isConfigured && _appState.canSync;
     if (_autoSyncEnabled) {
       await _syncService.initialize();
       await _runAutoSync();
@@ -120,9 +140,14 @@ class _FocusFlowAppState extends State<FocusFlowApp>
   }
 
   Future<void> _runAutoSync() async {
-    if (!_autoSyncEnabled || !_appState.canSync || _syncService.isRunning) return;
+    if (!_autoSyncEnabled || !_appState.canSync || _syncService.isRunning) {
+      return;
+    }
     final DateTime now = DateTime.now();
-    if (_suppressAutoSyncUntil != null && now.isBefore(_suppressAutoSyncUntil!)) return;
+    if (_suppressAutoSyncUntil != null &&
+        now.isBefore(_suppressAutoSyncUntil!)) {
+      return;
+    }
     try {
       await _syncService.sync(allowFirstMerge: false);
     } catch (_) {
@@ -166,10 +191,53 @@ class _FocusFlowAppState extends State<FocusFlowApp>
       ..onOpenTimer = _openTimerFromSurface
       ..onOpenPlans = _openPlansFromSurface
       ..onPermissionPrompt = _explainNotification
+      ..onTimerEnded = _onTimerEndedNotice
+      ..onPlanReminder = _onPlanReminderNotice
       ..start();
+    // 计划提醒：把未来还没到点的提醒排进系统闹钟
+    _appState.attachReminderScheduler(_reminders);
+    _appState.loadReminderSettings();
     // 今日时长 / 目标变化时，小组件的概览也要跟着刷新
     _appState.addListener(_onAppStateChanged);
     _initializeAutoSync();
+    // 同步按钮是否需要出现，取决于设置页里有没有配好 WebDAV
+    _syncShortcut.load();
+  }
+
+  /// 系统闹钟到点：计时结束。
+  ///
+  /// 原生侧会主动震动 + 发基本通知，这里只在通知不可用时用应用内提示兜底。
+  void _onTimerEndedNotice(Map<String, Object?> data) {
+    if (_surfaces.notificationsEnabled) {
+      return;
+    }
+    final String title = (data['title'] as String?)?.trim() ?? '';
+    final String body = (data['text'] as String?)?.trim() ?? '';
+    _notices.show(
+      InAppNotice(
+        title: title.isEmpty
+            ? _copyController.copy.notifCountdownTitleFallback
+            : title,
+        body: body.isEmpty ? _copyController.copy.notifCountdownFinished : body,
+        kind: NoticeKind.timerEnd,
+        createdAt: DateTime.now(),
+      ),
+    );
+  }
+
+  /// 系统闹钟到点：计划提醒
+  void _onPlanReminderNotice(Map<String, Object?> data) {
+    final String title = (data['title'] as String?)?.trim() ?? '';
+    final String body = (data['text'] as String?)?.trim() ?? '';
+    _notices.show(
+      InAppNotice(
+        title: title.isEmpty ? _copyController.copy.planReminderDue : title,
+        body: body,
+        kind: NoticeKind.planReminder,
+        planId: data['planId'] as String?,
+        createdAt: DateTime.now(),
+      ),
+    );
   }
 
   void _onAppStateChanged() {
@@ -289,6 +357,8 @@ class _FocusFlowAppState extends State<FocusFlowApp>
       case AppLifecycleState.resumed:
         _timerController.sync();
         _runAutoSync();
+        // 用户可能刚在设置页配好 / 清掉了 WebDAV，回到前台再读一次
+        _syncShortcut.load();
       case AppLifecycleState.paused:
         _timerController.handleAppPaused();
       case AppLifecycleState.inactive:
@@ -340,34 +410,53 @@ class _FocusFlowAppState extends State<FocusFlowApp>
                 controller: _timerController,
                 child: SurfaceScope(
                   sync: _surfaces,
-                  child: MaterialApp(
-                    title: _copyController.copy.appNameCn,
-                    debugShowCheckedModeBanner: false,
-                    navigatorKey: _navigatorKey,
-                    // 主色跟着用户选的配色走，深浅两套由同一个种子生成
-                    theme: AppTheme.build(
-                      Brightness.light,
-                      _themeController.seedColor,
-                    ),
-                    darkTheme: AppTheme.build(
-                      Brightness.dark,
-                      _themeController.seedColor,
-                    ),
-                    themeMode: _themeController.mode,
-                    // 限制系统字体缩放范围，避免极端字号把布局撑坏
-                    builder: (BuildContext context, Widget? child) {
-                      final MediaQueryData mediaQuery = MediaQuery.of(context);
-                      return MediaQuery(
-                        data: mediaQuery.copyWith(
-                          textScaler: mediaQuery.textScaler.clamp(
-                            minScaleFactor: 0.9,
-                            maxScaleFactor: 1.25,
+                  child: SyncScope(
+                    shortcut: _syncShortcut,
+                    child: MaterialApp(
+                      title: _copyController.copy.appNameCn,
+                      debugShowCheckedModeBanner: false,
+                      navigatorKey: _navigatorKey,
+                      // 主色跟着用户选的配色走，深浅两套由同一个种子生成
+                      theme: AppTheme.build(
+                        Brightness.light,
+                        _themeController.seedColor,
+                      ),
+                      darkTheme: AppTheme.build(
+                        Brightness.dark,
+                        _themeController.seedColor,
+                      ),
+                      themeMode: _themeController.mode,
+                      // 限制系统字体缩放范围，避免极端字号把布局撑坏
+                      builder: (BuildContext context, Widget? child) {
+                        final MediaQueryData mediaQuery = MediaQuery.of(
+                          context,
+                        );
+                        return MediaQuery(
+                          data: mediaQuery.copyWith(
+                            textScaler: mediaQuery.textScaler.clamp(
+                              minScaleFactor: 0.9,
+                              maxScaleFactor: 1.25,
+                            ),
                           ),
-                        ),
-                        child: child ?? const SizedBox.shrink(),
-                      );
-                    },
-                    home: MainShell(requested: _destination),
+                          // 应用内轻提示盖在整个导航栈之上：
+                          // 计时结束与计划提醒在前台时由它呈现，
+                          // 后台由主动震动 + 通知栏基本通知呈现，
+                          // 两者不会同时出现
+                          child: InAppNoticeHost(
+                            center: _notices,
+                            onTap: (InAppNotice notice) {
+                              if (notice.kind == NoticeKind.planReminder) {
+                                _destination.value = AppDestination.plans;
+                              } else {
+                                _openTimerFromSurface();
+                              }
+                            },
+                            child: child ?? const SizedBox.shrink(),
+                          ),
+                        );
+                      },
+                      home: MainShell(requested: _destination),
+                    ),
                   ),
                 ),
               ),

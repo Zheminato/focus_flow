@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import io.flutter.plugin.common.MethodChannel
 
 /**
@@ -48,6 +49,8 @@ object FocusTimerNotifications {
 
     fun bind(engine: io.flutter.embedding.engine.FlutterEngine, host: MainActivity) {
         activity = host
+        // 启动时完成一次渠道迁移，避免旧版 DEFAULT 渠道留到第一次提醒才处理。
+        FocusNotifications.ensureChannels(host)
         val methodChannel = MethodChannel(
             engine.dartExecutor.binaryMessenger,
             METHOD_CHANNEL
@@ -79,6 +82,109 @@ object FocusTimerNotifications {
                     MainActivity.pendingTimerAction = null
                     result.success(pending)
                 }
+                "consumePendingPlanId" -> {
+                    val pending = MainActivity.pendingPlanId
+                    MainActivity.pendingPlanId = null
+                    result.success(pending)
+                }
+                // ---- V1.1.0：计时结束与计划提醒 ----
+                "showTimerEnd" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val title = args?.get("title") as? String ?: "计时结束"
+                    val text = args?.get("text") as? String ?: ""
+                    val bigText = args?.get("bigText") as? String ?: text
+                    // Dart 自然到点（应用在前台、ticker 正常跑）：
+                    // 直接发通知，震动与声音交给通知渠道
+                    Log.i("FocusFlow", "showTimerEnd(Dart) title=$title")
+                    FocusNotifications.postTimerEnd(
+                        host,
+                        title,
+                        text,
+                        bigText
+                    )
+                    result.success(true)
+                }
+                "scheduleTimerEnd" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val at = (args?.get("at") as? Number)?.toLong() ?: 0L
+                    if (at <= 0L) {
+                        FocusAlarms.cancelTimerEnd(host)
+                    } else {
+                        FocusAlarms.scheduleTimerEnd(
+                            host,
+                            at,
+                            args?.get("title") as? String ?: "计时结束",
+                            args?.get("text") as? String ?: "",
+                            args?.get("bigText") as? String ?: ""
+                        )
+                    }
+                    result.success(true)
+                }
+                "cancelTimerEnd" -> {
+                    // 只撤「已经排上的到点闹钟」，**不能**顺手 cancel 已发出的完成通知。
+                    //
+                    // 到点之后 Dart 侧会立刻推一次状态同步（`_push`），那条同步必然
+                    // 走到这里：状态已经是 finished，方法名的字面意思很容易让人把
+                    // 「通知」也一起撤掉。V1.1.0 就是这么写的，结果是完成通知发出后
+                    // 不到 1 秒就被自己杀掉——用户只摸到震动，通知栏什么都没有。
+                    // 清掉旧通知只在「开始新一轮计时」时做，见下面的 dismissTimerEnd。
+                    FocusAlarms.cancelTimerEnd(host)
+                    result.success(true)
+                }
+                "dismissTimerEnd" -> {
+                    // 上一轮留下的「到点」通知，在新一轮开始时才清掉
+                    FocusNotifications.cancelTimerEnd(host)
+                    result.success(true)
+                }
+                "schedulePlanReminder" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val id = (args?.get("id") as? Number)?.toInt() ?: 0
+                    val at = (args?.get("at") as? Number)?.toLong() ?: 0L
+                    if (id != 0 && at > 0L) {
+                        FocusAlarms.schedulePlanReminder(
+                            host,
+                            id,
+                            at,
+                            args?.get("title") as? String ?: "计划提醒",
+                            args?.get("text") as? String ?: "",
+                            args?.get("bigText") as? String ?: "",
+                            args?.get("planId") as? String ?: ""
+                        )
+                    }
+                    result.success(true)
+                }
+                "cancelPlanReminder" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val id = (args?.get("id") as? Number)?.toInt() ?: 0
+                    if (id != 0) {
+                        FocusAlarms.cancelPlanReminder(host, id)
+                    }
+                    result.success(true)
+                }
+                "cancelAllPlanReminders" -> {
+                    FocusAlarms.cancelAllPlanReminders(host)
+                    result.success(true)
+                }
+                "exactAlarmStatus" -> result.success(FocusAlarms.canScheduleExact(host))
+                "openExactAlarmSettings" -> {
+                    openExactAlarmSettings(host)
+                    result.success(true)
+                }
+                "channelImportance" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val channelId = args?.get("channelId") as? String ?: ""
+                    result.success(FocusNotifications.channelImportance(host, channelId))
+                }
+                "vibrationStatus" -> result.success(false)
+                "setVibration" -> {
+                    // 震动功能已移除：通道方法保留为空实现，
+                    // 老版本 Dart 代码调用时不会抛 MissingPluginException。
+                    result.success(false)
+                }
+                "ensureChannels" -> {
+                    FocusNotifications.ensureChannels(host)
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -87,6 +193,45 @@ object FocusTimerNotifications {
     fun detach() {
         channel = null
         activity = null
+    }
+
+    /**
+     * 把原生侧的事件回传给 Dart（闹钟到点、计划提醒）。
+     *
+     * 引擎不在时静默跳过：通知已经由通知栏负责，应用下次打开时会从
+     * 数据库重新算出正确状态，不需要把事件排队。
+     */
+    fun notifyEvent(method: String, args: Any?) {
+        try {
+            channel?.invokeMethod(method, args)
+        } catch (_: Exception) {
+            // 引擎已销毁
+        }
+    }
+
+    /** 跳到「精确闹钟」授权页（Android 12+ 才有单独入口） */
+    private fun openExactAlarmSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            openNotificationSettings(context)
+            return
+        }
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+            } catch (_: Exception) {
+                // 某些 ROM 没有这个页面：忽略，提醒仍会按不精确方式触发
+            }
+        }
     }
 
     /** 系统权限弹窗的结果交回 Dart（设置页刷新状态用） */
@@ -111,6 +256,7 @@ object FocusTimerNotifications {
             ACTION_RESUME, "resume" -> "resume"
             ACTION_FINISH, "finish" -> "finish"
             "openHome" -> "openHome"
+            "openPlan" -> "openPlan"
             else -> "openTimer"
         }
         val running = channel
@@ -255,13 +401,63 @@ object FocusTimerNotifications {
     fun clear(context: Context) {
         val app = context.applicationContext
         clearState(app)
+        // 前台服务通知必须先 stopService → onDestroy → stopForeground(true) 才能撤掉
+        try {
+            app.stopService(Intent(app, FocusTimerService::class.java))
+        } catch (_: Exception) {
+        }
         try {
             startService(app, ACTION_CLEAR, foreground = false)
         } catch (_: Exception) {
-            // 服务起不来就直接把通知摘掉
         }
-        val manager = app.getSystemService(NotificationManager::class.java)
-        manager?.cancel(NOTIFICATION_ID)
+        try {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * 计时到点的统一收尾：撤常驻通知 + 发完成通知 + 通知 Dart。
+     *
+     * 服务内 Handler、系统闹钟两条路径都走这里，保证行为一致：
+     * 1. 清掉本地快照，服务重启不会再把负数计时挂回来；
+     * 2. 撤掉常驻计时通知——它是前台服务通知，`manager.cancel()` 撤不动，
+     *    必须 `stopService()` 触发 `onDestroy` → `stopForeground(true)`；
+     * 3. 发一条基本的完成通知（震动与声音由通知渠道执行，应用不再自己调马达）；
+     * 4. 把事件回传 Dart，应用在前台时还能弹应用内提示。
+     */
+    fun handleTimerEnd(
+        context: Context,
+        title: String,
+        text: String,
+        bigText: String
+    ) {
+        val app = context.applicationContext
+        Log.i("FocusFlow", "handleTimerEnd title=$title")
+        clearState(app)
+        // 先停服务：onDestroy 里会 stopForeground(true) 撤掉前台通知
+        try {
+            app.stopService(Intent(app, FocusTimerService::class.java))
+        } catch (_: Exception) {
+        }
+        // 再发 ACTION_CLEAR 兜底（stopService 失败时服务自行收尾）
+        try {
+            startService(app, ACTION_CLEAR, foreground = false)
+        } catch (_: Exception) {
+        }
+        // 最后直接 cancel 一次（部分 ROM 上 stopForeground 后仍需显式 cancel）
+        try {
+            val manager = app.getSystemService(NotificationManager::class.java)
+            manager?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
+        FocusAlarms.cancelTimerEnd(app)
+        FocusNotifications.postTimerEnd(app, title, text, bigText)
+        notifyEvent(
+            "onTimerEnded",
+            mapOf("title" to title, "text" to text, "bigText" to bigText)
+        )
     }
 
     private fun startService(context: Context, action: String, foreground: Boolean) {
@@ -307,6 +503,9 @@ object FocusTimerNotifications {
         manager.createNotificationChannel(channel)
     }
 
+    fun isExpired(state: Snapshot, now: Long = System.currentTimeMillis()): Boolean =
+        state.status == "running" && state.countdown && state.endMs > 0L && state.endMs <= now
+
     fun build(context: Context, state: Snapshot): Notification? {
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, CHANNEL_ID)
@@ -315,12 +514,18 @@ object FocusTimerNotifications {
             Notification.Builder(context)
         }
         val running = state.status == "running"
+        val expired = isExpired(state)
+        val now = System.currentTimeMillis()
         builder
             .setSmallIcon(R.drawable.ic_stat_focus)
             .setContentTitle(state.title)
-            .setContentText(state.text)
-            .setStyle(Notification.BigTextStyle().bigText(state.bigText))
-            .setOngoing(running)
+            .setContentText(if (expired) "00:00" else state.text)
+            .setStyle(
+                Notification.BigTextStyle().bigText(
+                    if (expired) "00:00" else state.bigText
+                )
+            )
+            .setOngoing(running && !expired)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -328,21 +533,23 @@ object FocusTimerNotifications {
             .setCategory(Notification.CATEGORY_STOPWATCH)
             .setContentIntent(openIntent(context))
 
-        if (running) {
+        if (running && !expired) {
             builder.setUsesChronometer(true)
-            if (state.countdown && state.endMs > 0L) {
+            if (state.countdown) {
                 // 系统自己倒数，不依赖 Dart 每秒刷新
                 builder.setWhen(state.endMs)
                 builder.setChronometerCountDown(true)
             } else {
-                builder.setWhen(if (state.startMs > 0L) state.startMs else System.currentTimeMillis())
+                builder.setWhen(if (state.startMs > 0L) state.startMs else now)
             }
             if (state.canPause) {
                 builder.addAction(action(context, ACTION_PAUSE, state.pauseLabel, 1))
             }
-        } else {
+        } else if (!running) {
             builder.addAction(action(context, ACTION_RESUME, state.resumeLabel, 2))
         }
+        // 已到点但 Dart 还没回推完成状态时，不再显示「暂停 / 继续」，
+        // 避免用户看到一条还在跑的负数计时。
         builder.addAction(action(context, ACTION_FINISH, state.finishLabel, 3))
         return builder.build()
     }

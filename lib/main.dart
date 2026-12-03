@@ -12,6 +12,7 @@ import 'data/repositories/focus_session_repository.dart';
 import 'data/repositories/in_memory_focus_session_repository.dart';
 import 'data/repositories/note_repository.dart';
 import 'data/repositories/plan_repository.dart';
+import 'data/repositories/plan_series_repository.dart';
 import 'data/repositories/prefs_note_repository.dart';
 import 'data/repositories/prefs_plan_repository.dart';
 import 'data/repositories/prefs_task_repository.dart';
@@ -19,10 +20,15 @@ import 'data/repositories/prefs_timer_group_repository.dart';
 import 'data/repositories/sqlite_focus_session_repository.dart';
 import 'data/repositories/sqlite_note_repository.dart';
 import 'data/repositories/sqlite_plan_repository.dart';
+import 'data/repositories/sqlite_plan_series_repository.dart';
+import 'data/repositories/sqlite_tag_repository.dart';
 import 'data/repositories/sqlite_task_repository.dart';
 import 'data/repositories/sqlite_timer_group_repository.dart';
+import 'data/repositories/sqlite_timer_template_repository.dart';
+import 'data/repositories/tag_repository.dart';
 import 'data/repositories/task_repository.dart';
 import 'data/repositories/timer_group_repository.dart';
+import 'data/repositories/timer_template_repository.dart';
 import 'data/seed/first_run_seed.dart';
 import 'data/sync/sync_change_log.dart';
 import 'data/sync/sync_store.dart';
@@ -78,6 +84,9 @@ Future<void> main() async {
   final PlanRepository planRepository;
   final TimerGroupRepository groupRepository;
   final FocusSessionRepository sessionRepository;
+  final TagRepository tagRepository;
+  final TimerTemplateRepository templateRepository;
+  final PlanSeriesRepository seriesRepository;
   SyncStore? syncStore;
   final WebDavConfig webDavConfig = await WebDavConfigStore().load();
   SyncChangeLog.deviceId = webDavConfig.deviceId;
@@ -92,16 +101,29 @@ Future<void> main() async {
     );
     // 旧版没有专注历史：回落期间统计为空，不会凭空造数据
     sessionRepository = InMemoryFocusSessionRepository();
+    // 标签 / 模板 / 重复系列只在 SQLite 模式下持久化；
+    // 回落期间给内存实现，保证界面能用、但不假装已经存下来了
+    tagRepository = InMemoryTagRepository();
+    templateRepository = InMemoryTimerTemplateRepository();
+    seriesRepository = InMemoryPlanSeriesRepository();
   } else {
     final SqliteTaskRepository tasks = await SqliteTaskRepository.load(database);
     final SqlitePlanRepository plans = await SqlitePlanRepository.load(database);
     final SqliteNoteRepository notes = await SqliteNoteRepository.load(database);
     final SqliteTimerGroupRepository groups =
         await SqliteTimerGroupRepository.load(database);
+    final SqliteTagRepository tags = await SqliteTagRepository.load(database);
+    final SqliteTimerTemplateRepository templates =
+        await SqliteTimerTemplateRepository.load(database);
+    final SqlitePlanSeriesRepository series =
+        await SqlitePlanSeriesRepository.load(database);
     taskRepository = tasks;
     planRepository = plans;
     noteRepository = notes;
     groupRepository = groups;
+    tagRepository = tags;
+    templateRepository = templates;
+    seriesRepository = series;
     sessionRepository = await SqliteFocusSessionRepository.load(database);
     await FirstRunSeeder.seedIfNeeded(
       database: database,
@@ -115,6 +137,9 @@ Future<void> main() async {
       plans.flush(),
       notes.flush(),
       groups.flush(),
+      tags.flush(),
+      templates.flush(),
+      series.flush(),
       (sessionRepository as SqliteFocusSessionRepository).flush(),
     ]);
     syncStore = SyncStore(
@@ -124,6 +149,9 @@ Future<void> main() async {
       notes: notes,
       groups: groups,
       sessions: sessionRepository,
+      tags: tags,
+      planSeries: series,
+      templates: templates,
     );
     await syncStore.bootstrap();
   }
@@ -134,8 +162,14 @@ Future<void> main() async {
     planRepository: planRepository,
     timerGroupRepository: groupRepository,
     sessionRepository: sessionRepository,
+    tagRepository: tagRepository,
+    templateRepository: templateRepository,
+    seriesRepository: seriesRepository,
     now: now,
   );
+
+  // 把重复计划补齐到窗口内：升级上来的老库没有实例，进日历就该看得见
+  appState.ensureDefaultPlanInstances();
 
   // 数据管理只在 SQLite 正常工作时可用：回落期间数据在 SharedPreferences，
   // 给一个「导出 / 删除」按钮反而可能让人以为数据已经没了。
@@ -150,6 +184,9 @@ Future<void> main() async {
         groups: groupRepository as SqliteTimerGroupRepository,
         sessions: sessionRepository as SqliteFocusSessionRepository,
         timerStore: SqliteTimerStateStore(database),
+        tags: tagRepository as SqliteTagRepository,
+        templates: templateRepository as SqliteTimerTemplateRepository,
+        series: seriesRepository as SqlitePlanSeriesRepository,
       ),
     );
   }

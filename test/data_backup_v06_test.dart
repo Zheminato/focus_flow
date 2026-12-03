@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:focus_flow/app/branding/app_branding.dart';
 import 'package:focus_flow/app/state/app_state.dart';
 import 'package:focus_flow/app/state/appearance_backup.dart';
 import 'package:focus_flow/data/backup/backup_format.dart';
@@ -176,7 +177,7 @@ void main() {
       expect(json['format'], 'focusflow.backup');
       expect(json['formatVersion'], 1);
       expect(json['schemaVersion'], kDatabaseVersion);
-      expect(json['appVersion'], '1.0.0+8');
+      expect(json['appVersion'], AppBranding.fullVersion);
       expect(
         DateTime.parse(json['exportedAt']! as String).year,
         DateTime.now().year,

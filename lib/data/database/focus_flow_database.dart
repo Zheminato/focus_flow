@@ -61,6 +61,12 @@ class FocusFlowDatabase {
       ),
     );
 
+    // 自愈：老库里存在「user_version 已经是 4，但表 / 列还没建全」的半个库。
+    // sqflite 只在 oldVersion < version 时回调 onUpgrade，版本号相同就什么都不做，
+    // 于是查询 plan_tags 会直接抛 no such table —— 用户看到的是白屏。
+    // 所以每次打开都做一次幂等补齐，代价是几十毫秒的 PRAGMA 查询。
+    await ensureSchemaAndColumns(db);
+
     return FocusFlowDatabase._(db, targetPath);
   }
 
@@ -77,6 +83,69 @@ class FocusFlowDatabase {
       await db.execute(statement);
     }
   }
+
+  /// 建表 + 补列 + 建索引，全部幂等。用于修正「版本号到了但结构没跟上」的老库。
+  ///
+  /// 三步的顺序不能换：
+  /// 1. 建表：`CREATE TABLE IF NOT EXISTS`，已存在的表原样保留；
+  /// 2. 补列：`ALTER TABLE ADD COLUMN` 重复执行会报错，所以先问 `PRAGMA table_info`；
+  /// 3. 建索引：索引建在列上，必须等补列做完，否则「老表缺列」会让
+  ///    `CREATE INDEX` 直接抛 no such column。
+  static Future<void> ensureSchemaAndColumns(Database db) async {
+    final List<String> createTable = <String>[];
+    final List<String> createIndex = <String>[];
+    for (final String statement in kSchemaStatements) {
+      final String head = statement.trimLeft().toUpperCase();
+      if (head.startsWith('CREATE TABLE')) {
+        createTable.add(statement);
+      } else if (head.startsWith('CREATE INDEX')) {
+        createIndex.add(statement);
+      }
+    }
+
+    for (final String statement in createTable) {
+      await db.execute(statement);
+    }
+
+    for (final List<String> statements in kUpgradeStatements.values) {
+      for (final String statement in statements) {
+        final RegExpMatch? match = _alterColumnPattern.firstMatch(
+          statement.trim(),
+        );
+        if (match == null) {
+          continue;
+        }
+        final String table = match.group(1)!;
+        final String column = match.group(2)!;
+        final String definition = match.group(3)!;
+        final List<Map<String, Object?>> info = await db.rawQuery(
+          'PRAGMA table_info($table)',
+        );
+        // 表本身都不存在时交给建表那一步，不在这里瞎 ALTER
+        if (info.isEmpty) {
+          continue;
+        }
+        final bool exists = info.any(
+          (Map<String, Object?> row) => row['name'] == column,
+        );
+        if (exists) {
+          continue;
+        }
+        await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+      }
+    }
+
+    for (final String statement in createIndex) {
+      await db.execute(statement);
+    }
+  }
+
+  /// 匹配 `ALTER TABLE <表> ADD COLUMN <列> <定义>`，用于从升级语句里
+  /// 反推出「这张表应该有这一列」，不必再手写一份列清单。
+  static final RegExp _alterColumnPattern = RegExp(
+    r'^ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)\s+(.+)$',
+    caseSensitive: false,
+  );
 
   static Future<String> _defaultPath(DatabaseFactory factory) async {
     final String base = await factory.getDatabasesPath();

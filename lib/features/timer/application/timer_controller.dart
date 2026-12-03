@@ -63,6 +63,13 @@ class TimerController extends ChangeNotifier {
   /// 那时还拿不到 AppState，回调是随后才装上的。
   void Function(TimerSessionResult result)? onSessionFinished;
 
+  /// 自然到点（倒计时归零 / 番茄钟阶段结束）的回调。
+  ///
+  /// 手动「结束」不走这里。用于补发系统完成通知——
+  /// 原生闹钟路径已经会发，但应用在前台时 Dart ticker 先到点，
+  /// 闹钟会被取消，必须由 Dart 这边补上。
+  void Function()? onCompleted;
+
   TimerState _state;
   Timer? _ticker;
   Future<void> _saveChain = Future<void>.value();
@@ -159,8 +166,7 @@ class TimerController extends ChangeNotifier {
   }
 
   /// 番茄钟接下来该进哪个休息阶段
-  PomodoroPhase get nextBreakPhase =>
-      _breakAfter(_state.completedWorkRounds);
+  PomodoroPhase get nextBreakPhase => _breakAfter(_state.completedWorkRounds);
 
   /// 本任务的番茄钟是否已经做满设定的轮数
   ///
@@ -379,10 +385,7 @@ class TimerController extends ChangeNotifier {
       return;
     }
     final DateTime now = clock.now();
-    _state = _state.copyWith(
-      status: TimerStatus.running,
-      startedAt: now,
-    );
+    _state = _state.copyWith(status: TimerStatus.running, startedAt: now);
     _ensureTicker();
     _persist();
     _safeNotify();
@@ -446,8 +449,7 @@ class TimerController extends ChangeNotifier {
     _stopTicker();
     _group = null;
     final bool isPomodoro = _state.mode == TimerMode.pomodoro;
-    final PomodoroPhase phase =
-        isPomodoro ? PomodoroPhase.work : _state.phase;
+    final PomodoroPhase phase = isPomodoro ? PomodoroPhase.work : _state.phase;
     _state = _state.copyWith(
       status: TimerStatus.idle,
       phase: phase,
@@ -581,7 +583,8 @@ class TimerController extends ChangeNotifier {
       completionHandled: false,
       resultSeconds: null,
       // 休息阶段不产生专注记录；工作阶段从这一刻重新起算
-      sessionStartedAt: status == TimerStatus.running && phase == PomodoroPhase.work
+      sessionStartedAt:
+          status == TimerStatus.running && phase == PomodoroPhase.work
           ? clock.now()
           : null,
     );
@@ -758,6 +761,9 @@ class TimerController extends ChangeNotifier {
     final int result = _state.mode == TimerMode.stopwatch
         ? _state.elapsedSeconds(now)
         : _state.targetSeconds;
+
+    // 先回调再改状态：回调里拼文案要读「完成前」的轮数（_alarmBigText 会 +1）
+    onCompleted?.call();
 
     _state = _state.copyWith(
       status: TimerStatus.finished,
@@ -1005,13 +1011,13 @@ class _GroupQueue {
   int index;
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'id': id,
-        'title': title,
-        'index': index,
-        'tasks': tasks
-            .map((TaskItem task) => task.toJson())
-            .toList(growable: false),
-      };
+    'id': id,
+    'title': title,
+    'index': index,
+    'tasks': tasks
+        .map((TaskItem task) => task.toJson())
+        .toList(growable: false),
+  };
 
   /// 任一项数据损坏就整组丢弃：宁可回到「没有在跑计时集」，
   /// 也不要恢复出一个顺序错乱、点开始就崩的队列。

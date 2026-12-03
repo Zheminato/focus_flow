@@ -37,6 +37,10 @@ class PageHeader extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   subtitle!,
+                  // 标题行右侧要塞搜索框和动作按钮，副标题只剩很窄的空间：
+                  // 允许它省略，但绝不许折成两行把标题区撑高。
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: textTheme.bodyMedium?.copyWith(
                     color: palette.textSecondary,
                   ),

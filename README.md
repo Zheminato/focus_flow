@@ -6,21 +6,41 @@
 
 FocusFlow 是一款基于 Flutter 开发的个人时间管理与专注计时应用，支持任务管理、计划安排、四象限、番茄钟、专注统计和 WebDAV 多设备同步。
 
-当前正式版本：**Android V1.0.0（1.0.0+8）**。
+当前正式版本：**Android V1.1.0（1.1.0+9）**，发布日期 2026-12-04。
 
 A Flutter-based personal focus and time management app.
 
 ---
 
+## 下载与安装
+
+- 最新版本下载页：<https://github.com/Zheminato/focus_flow/releases/latest>
+- 推荐文件：`FocusFlow-1.1.0-Android-arm64.apk`（arm64-v8a，适用于绝大多数近年的 Android 手机与平板）
+- 系统要求：Android 7.0（API 24）及以上
+- 安装步骤：
+  1. 下载上面的 APK 到 Android 设备；
+  2. 点击安装，若系统提示「禁止安装未知来源应用」，在系统设置里为浏览器或文件管理器临时开启该权限；
+  3. 已安装 V1.0.0 的用户可直接覆盖升级，本地数据保留。
+
+本应用未上架 Google Play，仅通过 GitHub Releases 分发。仓库不提供其他渠道的安装包，也不提供 iOS 版本。
+
+---
+
 ## 软件截图
 
-| 首页 | 计时 |
+| 计划 | 全屏月历 |
 | --- | --- |
-| <img src="docs/screenshots/android/home/01-home.png" width="260" /> | <img src="docs/screenshots/android/timer/01-timer-list.png" width="260" /> |
+| <img src="docs/screenshots/android/v1.1.0/01-plans-collapsed.png" width="260" /> | <img src="docs/screenshots/android/v1.1.0/03-calendar-month.png" width="260" /> |
 
-| 全屏专注 | 计划月历 |
+| 计时 | 平板计划页 |
 | --- | --- |
-| <img src="docs/screenshots/android/timer/02-timer-focus.png" width="260" /> | <img src="docs/screenshots/android/plans/01-plans-calendar.png" width="260" /> |
+| <img src="docs/screenshots/android/v1.1.0/04-timer.png" width="260" /> | <img src="docs/screenshots/tablet/v1.1.0/01-plans.png" width="420" /> |
+
+其他页面：
+
+| 首页 | 全屏专注 |
+| --- | --- |
+| <img src="docs/screenshots/android/home/01-home.png" width="260" /> | <img src="docs/screenshots/android/timer/02-timer-focus.png" width="260" /> |
 
 | 四象限 | 收集箱 |
 | --- | --- |
@@ -30,11 +50,7 @@ A Flutter-based personal focus and time management app.
 | --- | --- |
 | <img src="docs/screenshots/android/statistics/01-statistics.png" width="260" /> | <img src="docs/screenshots/android/settings/01-settings.png" width="260" /> |
 
-| WebDAV 同步 |
-| --- |
-| <img src="docs/screenshots/android/webdav/01-webdav-config.png" width="260" /> |
-
-> 截图取自 Android 真机（1080×2340）首次安装后的原始状态，未做界面修改或数据填充；不包含桌面、状态栏个人信息与其他应用。
+> 截图取自 Android 真机与平板，未做界面修改；不包含桌面、状态栏个人信息与其他应用。按项目约定，WebDAV 配置页不提供截图。
 
 ---
 
@@ -51,13 +67,22 @@ A Flutter-based personal focus and time management app.
 - 三种计时模式：正计时、倒计时、番茄钟。
 - 计时集：多个计时项按顺序串起来，一次开始连着往下跑，同一项可以重复出现。
 - 每个计时项可以有自己的模式与时长；计时开始后配置快照冻结，运行中改配置不影响本次。
-- 通知栏计时：进度、暂停、结束都可以在通知栏完成。
+- 计时模板：内置「普通学习 25 分钟」「深度工作 50 分钟」「短时阅读 15 分钟」，可自建、编辑、复用。
+- 计时项标签：与计划标签相互独立，各用一套。
+- 通知栏计时：前台服务承载，进度、暂停、结束都可以在通知栏完成；暂停时撤掉前台身份但保留通知。
 - Android 桌面小组件：2×2 当前计时、4×2 今日概览、4×2 今日计划。
 
 ### 计划
 
-- 月历管理，按天分组查看计划。
 - 计划创建、编辑、完成，可设时间、备注与所属象限。
+- 折叠月历快速切日期，有计划的日期下方打点，选完自动收起。
+- 全屏日历支持**月 / 周 / 三天**三种视图；月视图格子里直接显示当天计划，周视图是 0:00–24:00 时间轴。
+- 日历内直接编辑：点击编辑、拖动改日期、拖动改开始时间、拖底边调时长、长按空白新建、未安排任务拖入日历。
+- 重复计划：每天、每隔 N 天、每周指定星期、每隔 N 周、每月指定日期、每隔 N 个月，可设结束日期；修改时区分「仅本次」与「整个系列」。
+- 月末夹取：每月 29 / 30 / 31 日遇到短月夹到当月最后一天，下一有效月份恢复原日期。
+- 标签、名称搜索、多标签筛选、按创建时间 / 名称 / 最近使用排序与正倒序。
+- 归档与恢复，归档不删除历史计时记录。
+- 计划提醒：开始前提醒（5 / 10 / 15 / 30 / 60 分钟或自定义）与到期提醒，可全局或单条关闭。
 
 ### 四象限
 
@@ -77,8 +102,9 @@ A Flutter-based personal focus and time management app.
 ### 数据管理
 
 - SQLite 本地存储，默认不上传任何数据。
-- JSON 备份导入导出（整体替换，导入前校验格式与引用完整性）。
+- JSON 备份导入导出（整体替换，导入前校验格式与引用完整性），覆盖标签、计时模板与重复系列。
 - WebDAV 远程备份与多设备同步，支持同步冲突处理。
+- WebDAV 手动同步入口：已配置时各主要页面显示统一同步按钮，同步中去重；启动与返回前台仍会自动同步。
 - WebDAV 密码保存在 Android 安全存储（Keystore 加密），不写入备份文件。
 
 ### 个性化
@@ -87,16 +113,23 @@ A Flutter-based personal focus and time management app.
 - 六套预设配色（青瓷 / 薄荷 / 天青 / 暖杏 / 藤紫 / 石墨）与自定义主题色。
 - 浅色 / 深色 / 跟随系统。
 
+### 通知说明
+
+- 计时运行中在通知栏挂一条常驻通知，锁屏可见性遵循系统与用户设置。
+- 计时结束（倒计时归零、番茄钟各阶段结束）与计划提醒（开始前 / 到期）会发一条普通通知栏通知，留存到用户点开或划掉为止。
+- 应用在前台时另有应用内轻量提示，避免打扰。
+- **本版本不做 Heads-up 悬浮横幅，也不做到点震动**：各厂商 ROM 对横幅与马达的限制差异过大，经评估后决定不实现，也不申请悬浮窗权限或绕过系统通知设置。具体结论见开发报告第十五节。
+
 ---
 
 ## 技术栈
 
 - **Flutter / Dart**（Flutter 3.50.1，Dart SDK ^3.14.0），Material 3。
-- **sqflite**：业务数据本地存储，带数据库版本迁移。
+- **sqflite**：业务数据本地存储，数据库版本 4，带版本迁移与半迁移自愈。
 - **shared_preferences**：外观偏好等轻量配置。
 - **crypto**：WebDAV Digest 认证摘要与哈希。
 - **file_picker**：备份文件的导入导出。
-- **Android 原生（Kotlin）**：前台计时服务与通知栏、桌面小组件（`RemoteViews`）、Keystore 加密存储。
+- **Android 原生（Kotlin）**：前台计时服务（`specialUse`）、通知渠道与通知构建、`AlarmManager` 定时、桌面小组件（`RemoteViews`）、Keystore 加密存储。
 - **Repository 数据层**：页面只依赖仓储接口，SQLite 与内存镜像分离。
 - **自动化测试**：Flutter 单元 / Widget 测试，以及 Android instrumentation 测试（小组件布局与状态解析）。
 
@@ -125,26 +158,40 @@ powershell -ExecutionPolicy Bypass -File tool\build_release.ps1
 
 ---
 
+## 项目结构
+
+```text
+lib/
+  app/            应用入口、导航、主题、文案体系（两套）
+  data/           数据库、仓储实现、备份、同步
+  features/       按功能划分：home / timer / plans / tasks / quadrants /
+                  inbox / statistics / settings / sync / notifications
+  shared/         模型、工具与通用组件
+android/app/src/main/kotlin/com/cantfocus/mobile/
+                  前台服务、通知、闹钟、桌面小组件、安全存储
+docs/             开发报告与截图
+tool/             发布构建脚本
+test/             单元与 Widget 测试
+```
+
+---
+
 ## 本地数据与隐私
 
 - 数据默认只存放在本机，不要求注册 FocusFlow 账号。
 - 只有在你主动配置 WebDAV 并触发同步后，数据才会发送到你自己填写的服务器。
-- 仓库中不包含任何个人数据、数据库文件、备份文件或签名密钥。
+- 仓库中不包含任何个人数据、数据库文件、备份文件、签名密钥或测试凭据。
 - 卸载应用或清除应用数据会导致本地数据丢失，建议定期导出备份。
 
 ---
 
 ## 已知问题
 
-以下限制来自 V1.0.0 真机测试的实际结论，未做粉饰：
+- 长时间灭屏的定量耗电对照测试尚未完成。实现层面已确认：未申请 `WAKE_LOCK`、未持有 Partial Wake Lock、走时使用系统 `Chronometer`、不每秒重建通知、无常驻后台轮询，因此不做「完全不耗电」的承诺。
+- Android 通知的最终呈现受系统权限与厂商策略影响：渠道重要性可能被 ROM 从 `IMPORTANCE_HIGH` 压到 `DEFAULT`，勿扰模式、省电策略、后台冻结也会影响投递。应用不尝试绕过这些设置。
+- 本版本不实现 Heads-up 悬浮横幅与到点震动（见上方「通知说明」）。
 
-- 桌面小组件的多实例场景与按钮完整交互尚未全部验证。
-- WebDAV 的部分失败路径、并发冲突与删除冲突尚未全部实际验证。
-- 锁屏、重启手机后的计时恢复需要进一步验证。
-- 部分 Android 厂商的省电策略对后台计时与通知的影响尚未充分验证。
-- 少数平板尺寸与特殊主题组合仍需后续测试。
-
-详细结论见 [V1.0.0 开发报告](docs/开发报告-V1.0.0.md)。
+详细结论见 [V1.1.0 开发报告](docs/开发报告-V1.1.0.md)。
 
 ---
 
@@ -152,16 +199,26 @@ powershell -ExecutionPolicy Bypass -File tool\build_release.ps1
 
 | 版本 | 说明 |
 | --- | --- |
+| V1.1.0 | 重复计划、标签与归档、计时模板、计划提醒、全屏日历（月 / 周 / 三天）、日历直接编辑、WebDAV 手动同步入口、平板适配 |
 | V1.0.0 | 通知栏计时、桌面小组件、WebDAV 同步、响应式布局 |
 | V0.6.0 | 统计增强与数据管理 |
 | V0.5.0 | 数据层重写、主题与品牌 |
 | V0.4.0 | 任务管理与连续执行 |
 
+V0.5.0 及更早版本的开发报告为本地留存，不随仓库分发。
+
 开发报告：
 
-- [V0.5.0](docs/开发报告-V0.5.0.md)
-- [V0.6.0](docs/开发报告-V0.6.0.md)
+- [V1.1.0](docs/开发报告-V1.1.0.md)（当前版本）
 - [V1.0.0](docs/开发报告-V1.0.0.md)
+
+变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+---
+
+## 独立性声明
+
+FocusFlow 是独立开发的开源时间管理应用，与其他番茄钟或时间管理软件没有官方关联，也不使用任何第三方软件的商标、Logo 或品牌元素。
 
 ---
 

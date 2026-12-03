@@ -12,6 +12,7 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/round_back_button.dart';
+import '../../sync/presentation/widgets/sync_quick_button.dart';
 import '../domain/focus_stats.dart';
 import 'focus_history_page.dart';
 import 'widgets/focus_bar_chart.dart';
@@ -76,7 +77,11 @@ class _StatisticsPageState extends State<StatisticsPage> {
             ],
           ),
           const SizedBox(height: 12),
-          PageHeader(title: copy.statsTitle, subtitle: copy.statsSubtitle),
+          PageHeader(
+            title: copy.statsTitle,
+            subtitle: copy.statsSubtitle,
+            trailing: const SyncQuickButton(),
+          ),
           const SizedBox(height: 20),
           if (stats.isEmpty)
             _EmptyStats(copy: copy, palette: palette)

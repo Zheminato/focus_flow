@@ -21,6 +21,7 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/round_back_button.dart';
+import '../../sync/application/sync_shortcut.dart';
 import 'sync_conflicts_page.dart';
 import 'webdav_help_sheet.dart';
 
@@ -147,6 +148,13 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
     }
     _passwordSaved = _passwordSaved || _password.text.isNotEmpty;
     setState(() => _config = config);
+    // 各页面的同步按钮读的是同一份「配没配过」，保存后立刻让它重新读一次。
+    // 不主动刷的话，用户刚配好 WebDAV、退回主页面却看不到同步入口，
+    // 只有杀掉应用重开才出现——那看起来就像功能坏了。
+    await SyncScope.maybeOf(context)?.load();
+    if (!mounted) {
+      return;
+    }
     try {
       if (test) {
         await _service.testConnection();
@@ -464,6 +472,8 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
       _syncAppearance = cleared.syncAppearance;
       _busy = false;
     });
+    // 同上：配置被清掉后，各页面的同步入口要立刻收掉
+    await SyncScope.maybeOf(context)?.load();
   }
 
   @override

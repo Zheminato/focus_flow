@@ -10,7 +10,7 @@ import '../../../shared/models/quadrant.dart';
 import '../../../shared/utils/task_actions.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/progress.dart';
-import '../../../shared/widgets/theme_toggle_button.dart';
+import '../../sync/presentation/widgets/sync_quick_button.dart';
 import 'widgets/quadrant_card.dart';
 
 /// 四象限页：艾森豪威尔法则的四宫格。
@@ -59,7 +59,7 @@ class QuadrantsPage extends StatelessWidget {
                     PageHeader(
                       title: copy.quadrantsTitle,
                       subtitle: copy.quadrantsSubtitle,
-                      trailing: const ThemeToggleButton(),
+                      trailing: const SyncQuickButton(),
                     ),
                     const SizedBox(height: 14),
                     Row(

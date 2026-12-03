@@ -12,8 +12,8 @@ import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/progress.dart';
-import '../../../shared/widgets/theme_toggle_button.dart';
 import '../../plans/presentation/widgets/plan_editor_sheet.dart';
+import '../../sync/presentation/widgets/sync_quick_button.dart';
 import 'widgets/inbox_composer.dart';
 import 'widgets/inbox_note_card.dart';
 
@@ -102,7 +102,7 @@ class InboxPage extends StatelessWidget {
         PageHeader(
           title: copy.inboxTitle,
           subtitle: copy.inboxSubtitle,
-          trailing: const ThemeToggleButton(),
+          trailing: const SyncQuickButton(),
         ),
         const SizedBox(height: 20),
         InboxComposer(onSubmit: state.addNote),

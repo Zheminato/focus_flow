@@ -39,18 +39,37 @@ class MainActivity : FlutterActivity() {
         /** 通知 / 小组件点进来的动作，交给 Dart 侧执行（见 FocusTimerNotifications） */
         const val EXTRA_TIMER_ACTION = "focus_flow.timer_action"
 
+        /** 点计划提醒进来时带上的计划 id */
+        const val EXTRA_PLAN_ID = "focus_flow.plan_id"
+
         /** 通知权限的请求码 */
         const val REQUEST_NOTIFICATION_PERMISSION = 4102
 
         /** 冷启动时待处理的计时操作，引擎就绪后交给 Dart */
         var pendingTimerAction: String? = null
+
+        /** 冷启动时待处理的计划 id（点计划提醒进来的） */
+        var pendingPlanId: String? = null
+
+        /**
+         * 应用是否在前台（有界面可见）。
+         *
+         * 通知侧用它决定「弹不弹系统横幅」：前台已经有应用内提示，
+         * 再弹一次系统横幅就是重复打扰。
+         */
+        @Volatile
+        var isForeground: Boolean = false
+            private set
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 渠道必须在任何通知之前建好；重复建不会覆盖用户改过的设置
+        FocusNotifications.ensureChannels(this)
         // 通知栏 / 桌面小组件在应用没起来时点了按钮：先把动作收下，
         // 等 Flutter 侧装好回调再执行（见 FocusFlowApp 的 TimerBridge 初始化）。
         intent?.getStringExtra(EXTRA_TIMER_ACTION)?.let { pendingTimerAction = it }
+        intent?.getStringExtra(EXTRA_PLAN_ID)?.let { pendingPlanId = it }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -99,6 +118,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
         // 每次回到前台都校准一次：用户可能刚在系统设置里换了语言/主题，
         // 或者从最近任务里恢复；名称与图标必须始终对应当前品牌。
         applyTaskDescription(
@@ -108,11 +128,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onPause() {
         super.onPause()
+        isForeground = false
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        intent.getStringExtra(EXTRA_PLAN_ID)?.let { pendingPlanId = it }
         intent.getStringExtra(EXTRA_TIMER_ACTION)?.let {
             FocusTimerNotifications.deliverAction(it)
         }

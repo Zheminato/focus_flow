@@ -27,6 +27,22 @@ class InMemoryPlanRepository implements PlanRepository {
   }
 
   @override
+  bool insertIfAbsent(PlanEntry plan) {
+    for (final PlanEntry existing in _plans) {
+      if (existing.id == plan.id) {
+        return false;
+      }
+      if (plan.seriesId != null &&
+          existing.seriesId == plan.seriesId &&
+          existing.occurrenceKey == plan.occurrenceKey) {
+        return false;
+      }
+    }
+    _plans.add(plan);
+    return true;
+  }
+
+  @override
   void update(PlanEntry plan) {
     final int index = _plans.indexWhere((PlanEntry item) => item.id == plan.id);
     if (index == -1) {
@@ -44,4 +60,27 @@ class InMemoryPlanRepository implements PlanRepository {
     _plans.removeAt(index);
     return true;
   }
+
+  @override
+  int deleteSeriesOccurrences(String seriesId, {DateTime? from}) {
+    final DateTime? boundary = from;
+    final List<PlanEntry> doomed = _plans.where((PlanEntry plan) {
+      if (plan.seriesId != seriesId) {
+        return false;
+      }
+      if (boundary == null) {
+        return true;
+      }
+      return !plan.at.isBefore(boundary);
+    }).toList();
+    for (final PlanEntry plan in doomed) {
+      _plans.remove(plan);
+    }
+    return doomed.length;
+  }
+
+  @override
+  List<PlanEntry> bySeries(String seriesId) => List<PlanEntry>.unmodifiable(
+    _plans.where((PlanEntry plan) => plan.seriesId == seriesId),
+  );
 }
