@@ -50,7 +50,7 @@ A Flutter-based personal focus and time management app.
 | --- | --- |
 | <img src="docs/screenshots/android/statistics/01-statistics.png" width="260" /> | <img src="docs/screenshots/android/settings/01-settings.png" width="260" /> |
 
-> 截图取自 Android 真机与平板，未做界面修改；不包含桌面、状态栏个人信息与其他应用。按项目约定，WebDAV 配置页不提供截图。
+> 截图取自 Android 真机与平板，未做界面修改；不包含桌面、状态栏个人信息与其他应用。按项目约定，WebDAV 配置页不提供截图；其余开发与测试过程截图不随仓库分发。
 
 ---
 
@@ -169,7 +169,7 @@ lib/
   shared/         模型、工具与通用组件
 android/app/src/main/kotlin/com/cantfocus/mobile/
                   前台服务、通知、闹钟、桌面小组件、安全存储
-docs/             开发报告与截图
+docs/             开发报告与展示截图
 tool/             发布构建脚本
 test/             单元与 Widget 测试
 ```
