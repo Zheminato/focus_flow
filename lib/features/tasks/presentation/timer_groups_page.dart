@@ -1,3 +1,9 @@
+import 'dart:io';
+
+import '../../../features/timer/presentation/widgets/focus_plan_picker.dart';
+import '../../../shared/models/plan_entry.dart';
+import '../../../shared/models/plan_focus_link.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/copy/app_copy.dart';
@@ -148,10 +154,7 @@ class _TimerGroupsPageState extends State<TimerGroupsPage> {
             child: RoundBackButton(),
           ),
           const SizedBox(height: 16),
-          PageHeader(
-            title: copy.groupsTitle,
-            subtitle: copy.groupsSubtitle,
-          ),
+          PageHeader(title: copy.groupsTitle, subtitle: copy.groupsSubtitle),
           if (selectionActive) ...<Widget>[
             const SizedBox(height: 14),
             SelectionBar(
@@ -322,20 +325,33 @@ class _GroupCard extends StatelessWidget {
             const SizedBox(height: 10),
             Align(
               alignment: Alignment.centerRight,
-              child: FilledButton.icon(
-                onPressed: () => _startGroup(context, state, copy),
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: Text(copy.groupStartAll),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.end,
+                children: [
+                  if (Platform.isWindows)
+                    TextButton.icon(
+                      onPressed: () => _startLinkedGroup(context, state, copy),
+                      icon: const Icon(Icons.link_rounded, size: 16),
+                      label: const Text('关联计划开始'),
+                    ),
+                  FilledButton.icon(
+                    onPressed: () => _startGroup(context, state, copy),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: Text(copy.groupStartAll),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      textStyle: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                  textStyle: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                ],
               ),
             ),
           ],
@@ -385,7 +401,62 @@ class _GroupCard extends StatelessWidget {
     showAppToast(context, copy.groupSavedToast);
   }
 
-  void _startGroup(BuildContext context, AppState state, AppCopy copy) {
+  Future<void> _startLinkedGroup(
+    BuildContext context,
+    AppState state,
+    AppCopy copy,
+  ) async {
+    final selectedPlan = await showFocusPlanPicker(context, state);
+    if (selectedPlan == null || !context.mounted) return;
+    if (timer.isLocked) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('已有计时正在进行'),
+          content: const Text('保留已经发生的有效专注，再开始新的计时集。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('结算并切换'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !context.mounted) return;
+    }
+    final activePlan = state.planById(selectedPlan.id);
+    if (activePlan == null ||
+        activePlan.status != PlanStatus.pending ||
+        activePlan.suppressed ||
+        state.tasksInGroup(group).isEmpty) {
+      showAppToast(context, '计划或计时集成员已变更，请重新选择。');
+      return;
+    }
+    if (timer.isLocked) {
+      timer.stopGroup();
+      timer.finish();
+    }
+    _startGroup(
+      context,
+      state,
+      copy,
+      planLink: PlanFocusLink(
+        planId: activePlan.id,
+        titleSnapshot: activePlan.title,
+      ),
+    );
+  }
+
+  void _startGroup(
+    BuildContext context,
+    AppState state,
+    AppCopy copy, {
+    PlanFocusLink? planLink,
+  }) {
     final List<TaskItem> items = state.tasksInGroup(group);
     if (items.isEmpty) {
       showAppToast(context, copy.groupEmptyItems);
@@ -395,6 +466,7 @@ class _GroupCard extends StatelessWidget {
       id: group.id,
       title: group.title,
       tasks: items,
+      planLink: planLink,
     );
     if (!started) {
       showAppToast(context, copy.groupStartBlockedToast);
@@ -470,10 +542,7 @@ class _GroupItemRow extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   taskTimerSummary(copy, task.timerConfig),
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: palette.textTertiary,
-                  ),
+                  style: TextStyle(fontSize: 10.5, color: palette.textTertiary),
                 ),
               ],
             ),

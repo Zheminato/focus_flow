@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.1.0+9
+version: 1.0.0+1
 
 environment:
   sdk: ^3.14.0
@@ -37,7 +37,9 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   shared_preferences: ^2.5.6
+  shared_preferences_platform_interface: ^2.4.2
   sqflite: ^2.4.6
+  sqflite_common_ffi: ^2.4.7
   file_picker: ^13.4.1
 
 dev_dependencies:
@@ -51,7 +53,6 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
-  sqflite_common_ffi: ^2.4.7
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -123,10 +124,7 @@ flutter_launcher_icons:
   adaptive_icon_monochrome: "assets/branding/app_icon_monochrome.png"
 
 # ---------------------------------------------------------------------------
-# 主机端测试用的 SQLite 动态库来源
-#
-# `sqflite_common_ffi` 只在 `flutter test`（主机端）里用，Android 运行时走
-# `sqflite` 的原生实现，不会读这段配置。
+# Windows 桌面端和主机测试使用系统 SQLite；Android 数据库仍走原生插件。
 # package:sqlite3 默认从 GitHub Releases 下载预编译库，本机构建环境访问不了
 # GitHub，因此改为使用系统自带的 SQLite：Windows 上是 System32/winsqlite3.dll。
 # ---------------------------------------------------------------------------

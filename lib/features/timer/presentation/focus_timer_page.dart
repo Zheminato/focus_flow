@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -203,8 +205,7 @@ class FocusTimerPage extends StatelessWidget {
           label: copy.timerCustomDuration,
           selected: !_countdownOptions.contains(timer.countdownMinutes),
           palette: palette,
-          onTap: () =>
-              showCustomDurationDialog(context, controller: timer),
+          onTap: () => showCustomDurationDialog(context, controller: timer),
         ),
       ],
     );
@@ -222,8 +223,8 @@ class FocusTimerPage extends StatelessWidget {
   ) {
     final String? hint = _hintText(copy, timer, state);
     final int resultSeconds = state.resultSeconds ?? 0;
-    final String? result = state.status == TimerStatus.finished &&
-            resultSeconds > 0
+    final String? result =
+        state.status == TimerStatus.finished && resultSeconds > 0
         ? _resultText(copy, state)
         : null;
     final bool pomodoro = state.mode == TimerMode.pomodoro;
@@ -282,8 +283,11 @@ class FocusTimerPage extends StatelessWidget {
     // 弹窗里会区分「只重置这一轮」和「整个循环重来」。
     final bool showFinish =
         state.status.isActive && state.mode != TimerMode.pomodoro;
-    final (String label, IconData icon, VoidCallback action) =
-        _primaryAction(copy, timer, state);
+    final (String label, IconData icon, VoidCallback action) = _primaryAction(
+      copy,
+      timer,
+      state,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -384,10 +388,13 @@ class FocusTimerPage extends StatelessWidget {
   /// 结束后的结果说明：时长 + 对应的任务（任务可能已被删除，此处只读快照）
   String _resultText(AppCopy copy, TimerState state) {
     final int minutes = ((state.resultSeconds ?? 0) / 60).round();
-    final String summary =
-        copy.timerSessionSummary(DateLabels.duration(minutes < 1 ? 1 : minutes));
+    final String summary = copy.timerSessionSummary(
+      DateLabels.duration(minutes < 1 ? 1 : minutes),
+    );
     final String? title = state.taskTitle;
-    return title == null ? summary : '$summary · ${copy.timerSessionTask(title)}';
+    return title == null
+        ? summary
+        : '$summary · ${copy.timerSessionTask(title)}';
   }
 
   // ---------------------------------------------------------------------------
@@ -417,8 +424,7 @@ class FocusTimerPage extends StatelessWidget {
       showAppToast(context, copy.timerTaskLockedToast);
       return;
     }
-    final List<TaskItem> tasks = AppScope.of(context)
-        .tasks
+    final List<TaskItem> tasks = AppScope.of(context).tasks
         .where((TaskItem task) => !task.isDone)
         .toList(growable: false);
     await showTaskPicker(context, controller: controller, tasks: tasks);
@@ -444,7 +450,9 @@ class FocusTimerPage extends StatelessWidget {
               return (
                 copy.timerRestart,
                 Icons.replay_rounded,
-                controller.resetPomodoroCycle,
+                Platform.isWindows
+                    ? controller.restartPomodoroCycle
+                    : controller.resetPomodoroCycle,
               );
             }
             final bool longBreak =
@@ -458,7 +466,9 @@ class FocusTimerPage extends StatelessWidget {
           return (
             copy.timerNextRound,
             Icons.skip_next_rounded,
-            controller.startNextRound,
+            Platform.isWindows
+                ? () => controller.startNextRound(autoStart: true)
+                : controller.startNextRound,
           );
         }
         return (copy.timerRestart, Icons.replay_rounded, controller.start);
@@ -518,8 +528,7 @@ class _GroupStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final int total = timer.groupRunTotal;
     final int position = timer.groupRunPosition;
-    final double ratio =
-        total <= 0 ? 0 : (position / total).clamp(0.0, 1.0);
+    final double ratio = total <= 0 ? 0 : (position / total).clamp(0.0, 1.0);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -602,10 +611,10 @@ class _ModeSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     String labelOf(TimerMode mode) => switch (mode) {
-          TimerMode.stopwatch => copy.timerModeStopwatch,
-          TimerMode.countdown => copy.timerModeCountdown,
-          TimerMode.pomodoro => copy.timerModePomodoro,
-        };
+      TimerMode.stopwatch => copy.timerModeStopwatch,
+      TimerMode.countdown => copy.timerModeCountdown,
+      TimerMode.pomodoro => copy.timerModePomodoro,
+    };
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -655,8 +664,7 @@ class _ModeLabel extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13.5,
                   height: 1.2,
-                  fontWeight:
-                      selected ? FontWeight.w600 : FontWeight.w400,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                   color: selected ? palette.heroForeground : palette.heroMuted,
                 ),
               ),
@@ -727,7 +735,11 @@ class _StatusLine extends StatelessWidget {
           const SizedBox(width: 10),
           Text(
             note!,
-            style: TextStyle(fontSize: 12.5, height: 1.2, color: palette.heroMuted),
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.2,
+              color: palette.heroMuted,
+            ),
           ),
         ],
       ],
@@ -891,7 +903,9 @@ class _DurationPill extends StatelessWidget {
               fontSize: 13,
               height: 1.2,
               fontWeight: FontWeight.w600,
-              color: selected ? palette.heroGradient.last : palette.heroForeground,
+              color: selected
+                  ? palette.heroGradient.last
+                  : palette.heroForeground,
             ),
           ),
         ),

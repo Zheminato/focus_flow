@@ -23,7 +23,7 @@ enum Quadrant {
 
   /// 紧急但不重要：尽快处理或委托
   urgentNotImportant(
-    label: '不重要但紧急',
+    label: '紧急但不重要',
     shortLabel: '紧急不重要',
     hint: '尽快处理',
     icon: Icons.bolt_rounded,
@@ -35,6 +35,14 @@ enum Quadrant {
     shortLabel: '都不紧急',
     hint: '有空再做',
     icon: Icons.self_improvement_rounded,
+  ),
+
+  /// Not part of the four colored groups; can be filtered independently.
+  unclassified(
+    label: '未分类',
+    shortLabel: '未分类',
+    hint: '尚未选择象限',
+    icon: Icons.remove_circle_outline_rounded,
   );
 
   const Quadrant({
@@ -56,6 +64,13 @@ enum Quadrant {
   /// 象限图标
   final IconData icon;
 
-  /// 该象限在色板中的下标
+  static const classified = [
+    urgentImportant,
+    importantNotUrgent,
+    urgentNotImportant,
+    notUrgentNotImportant,
+  ];
+
+  /// 该象限在色板中的下标；4 表示未分类的中性色。
   int get paletteIndex => index;
 }

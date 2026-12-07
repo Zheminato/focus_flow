@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+
+import 'desktop_mini_frame.dart';
 
 import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
@@ -121,6 +125,13 @@ class TimerMiniBar extends StatelessWidget {
                     color: palette.textSecondary,
                     onPressed: () => _openFullScreen(context),
                   ),
+                  if (Platform.isWindows)
+                    IconButton(
+                      tooltip: '桌面迷你计时器',
+                      icon: const Icon(Icons.picture_in_picture_alt_rounded),
+                      color: palette.textSecondary,
+                      onPressed: () => DesktopMiniFrame.open(context),
+                    ),
                   const SizedBox(width: 4),
                 ],
               ),
@@ -169,8 +180,7 @@ class TimerMiniBar extends StatelessWidget {
     final TaskItem? suggested = state.nextTask;
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (BuildContext _) =>
-            FocusTimerPage(suggestedTask: suggested),
+        builder: (BuildContext _) => FocusTimerPage(suggestedTask: suggested),
       ),
     );
   }

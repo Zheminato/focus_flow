@@ -37,10 +37,6 @@ class PageHeader extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   subtitle!,
-                  // 标题行右侧要塞搜索框和动作按钮，副标题只剩很窄的空间：
-                  // 允许它省略，但绝不许折成两行把标题区撑高。
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: textTheme.bodyMedium?.copyWith(
                     color: palette.textSecondary,
                   ),
@@ -81,14 +77,21 @@ class SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final TextTheme textTheme = Theme.of(context).textTheme;
 
-    return Row(
+    return OverflowBar(
+      alignment: MainAxisAlignment.spaceBetween,
+      spacing: 12,
+      overflowAlignment: OverflowBarAlignment.end,
+      overflowSpacing: 4,
       children: <Widget>[
-        Text(title, style: textTheme.titleLarge),
-        if (badge != null) ...<Widget>[
-          const SizedBox(width: 8),
-          badge!,
-        ],
-        const Spacer(),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text(title, style: textTheme.titleLarge),
+            if (badge != null) badge!,
+          ],
+        ),
         if (trailing != null)
           trailing!
         else if (trailingText != null)
@@ -97,7 +100,7 @@ class SectionHeader extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(trailingText!),
+                Flexible(child: Text(trailingText!)),
                 const SizedBox(width: 2),
                 const Icon(Icons.chevron_right_rounded, size: 16),
               ],

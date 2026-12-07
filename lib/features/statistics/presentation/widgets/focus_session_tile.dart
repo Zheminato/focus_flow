@@ -41,7 +41,8 @@ class FocusSessionTile extends StatelessWidget {
     final List<String> meta = <String>[
       when,
       _modeLabel(copy, session.mode),
-      if (session.mode == TimerMode.pomodoro && session.pomodoroCompletedRounds > 0)
+      if (session.mode == TimerMode.pomodoro &&
+          session.pomodoroCompletedRounds > 0)
         copy.statsPomodoroRounds(session.pomodoroCompletedRounds),
     ];
 
@@ -70,7 +71,7 @@ class FocusSessionTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  session.taskTitleSnapshot,
+                  session.planLink?.titleSnapshot ?? session.taskTitleSnapshot,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.titleSmall?.copyWith(

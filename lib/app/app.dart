@@ -1,5 +1,22 @@
 import 'dart:async';
 
+import '../features/date_events/r2/date_event_repository.dart';
+import '../features/search/r2/search_history_store.dart';
+import '../features/reminders/r2/reminder_runner.dart';
+import '../features/quick_record/r2/desktop_quick_record.dart';
+import '../features/quick_record/r2/quick_record_editor.dart';
+import '../features/quick_record/r2/quick_record_plan_session.dart';
+
+import '../features/plans/presentation/widgets/desktop_plan_calendar.dart';
+import '../features/settings/presentation/about_page.dart';
+import '../features/settings/presentation/settings_page.dart';
+import '../features/settings/presentation/webdav_sync_page.dart';
+import '../features/statistics/presentation/statistics_page.dart';
+import '../features/statistics/presentation/focus_history_page.dart';
+import '../features/tasks/presentation/timer_groups_page.dart';
+import 'navigation/desktop_app_control.dart';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -7,9 +24,6 @@ import '../data/sync/http_webdav_transport.dart';
 import '../data/sync/webdav_config.dart';
 import '../data/sync/webdav_sync_service.dart';
 
-import '../features/notifications/in_app_notice.dart';
-import '../features/notifications/plan_reminder_scheduler.dart';
-import '../features/sync/application/sync_shortcut.dart';
 import '../features/timer/application/surface_scope.dart';
 import '../features/timer/application/timer_controller.dart';
 import '../features/timer/application/timer_scope.dart';
@@ -18,8 +32,11 @@ import '../features/timer/data/timer_state_store.dart';
 import '../features/timer/domain/timer_mode.dart';
 import '../features/timer/domain/timer_session_result.dart';
 import '../features/timer/presentation/focus_timer_page.dart';
+import '../features/timer/presentation/widgets/desktop_mini_frame.dart';
 import '../shared/models/focus_session.dart';
+import '../shared/widgets/desktop_caption_sync.dart';
 import 'copy/app_copy.dart';
+import 'branding/launcher_brand.dart';
 import 'copy/copy_provider.dart';
 import 'navigation/app_destination.dart';
 import 'navigation/main_shell.dart';
@@ -44,6 +61,10 @@ class FocusFlowApp extends StatefulWidget {
     this.themeController,
     this.timerController,
     this.appState,
+    this.desktopControl,
+    this.dateEvents,
+    this.reminders,
+    this.searchHistoryStore,
   });
 
   /// 由 `main()` 注入（已完成本地偏好读取）；测试中可为空，使用默认值。
@@ -53,6 +74,10 @@ class FocusFlowApp extends StatefulWidget {
 
   /// 允许测试注入自定义数据，默认构建演示数据
   final AppState? appState;
+  final DesktopAppControl? desktopControl;
+  final R2DateEventRepository? dateEvents;
+  final R2ReminderRunner? reminders;
+  final SearchHistoryStore? searchHistoryStore;
 
   @override
   State<FocusFlowApp> createState() => _FocusFlowAppState();
@@ -81,13 +106,112 @@ class _FocusFlowAppState extends State<FocusFlowApp>
 
   /// 点通知 / 小组件要跳转时用（MaterialApp 的 Navigator 句柄）
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  final _noticeMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
   /// 外部要求切到哪个主页面
+  final _noticeTarget = ValueNotifier<R2NoticeDestination?>(null);
   final ValueNotifier<AppDestination?> _destination =
       ValueNotifier<AppDestination?>(null);
 
   /// 全屏计时页是否已经打开：避免连点通知叠好几层
   bool _focusPageOpen = false;
+
+  final ValueNotifier<DesktopCalendarRequest?> _calendarRequest = ValueNotifier(
+    null,
+  );
+  Route<void>? _mcpRoute;
+  bool _consentOpen = false;
+
+  Future<bool> _openQuickRecordEditor(QuickRecordHandoff seed) async {
+    final nav = _navigatorKey.currentState;
+    if (!mounted || nav == null || nav.canPop() || _consentOpen) return false;
+    return showQuickRecordEditor(nav.context, _appState, seed);
+  }
+
+  Object _navigateFromMcp(String page) {
+    final nav = _navigatorKey.currentState;
+    if (nav == null || _consentOpen) throw StateError('Window busy.');
+    final current = _mcpRoute;
+    if (page == 'back') {
+      if (current?.isCurrent != true) throw StateError('No active MCP page.');
+      nav.pop();
+      return {'page': 'back'};
+    }
+    if (nav.canPop())
+      throw StateError('Close the currently open page or editor first.');
+    for (final destination in AppDestination.values) {
+      if (destination.name == page) {
+        _destination.value = destination;
+        return {'page': page};
+      }
+    }
+    final target = switch (page) {
+      'settings' => const SettingsPage(),
+      'statistics' => const StatisticsPage(),
+      'focusHistory' => const FocusHistoryPage(),
+      'timerGroups' => const TimerGroupsPage(),
+      'syncSettings' => const WebDavSyncPage(),
+      'about' => const AboutPage(),
+      _ => throw StateError('Page unavailable.'),
+    };
+    final route = MaterialPageRoute<void>(builder: (_) => target);
+    _mcpRoute = route;
+    unawaited(
+      nav.push(route).whenComplete(() {
+        if (identical(_mcpRoute, route)) _mcpRoute = null;
+      }),
+    );
+    return {'page': page};
+  }
+
+  Object _showCalendarFromMcp(DesktopCalendarRequest request) {
+    _navigateFromMcp('plans');
+    _calendarRequest.value = null;
+    _calendarRequest.value = request;
+    return {
+      'view': request.view.name,
+      'date': request.date.toIso8601String().split('T').first,
+    };
+  }
+
+  Future<bool> _confirmFromMcp(String title, String message) async {
+    final nav = _navigatorKey.currentState;
+    if (!mounted || nav == null || _consentOpen || nav.canPop()) return false;
+    _consentOpen = true;
+    final route = DialogRoute<bool>(
+      context: nav.context,
+      barrierDismissible: true,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('确认操作'),
+          ),
+        ],
+      ),
+    );
+    final timer = Timer(const Duration(seconds: 22), () {
+      if (route.isActive) nav.removeRoute(route, false);
+    });
+    try {
+      return await nav.push(route) == true;
+    } finally {
+      timer.cancel();
+      _consentOpen = false;
+    }
+  }
+
+  Future<bool> _setMiniFromMcp(bool visible) async {
+    final context = _navigatorKey.currentContext;
+    if (context == null) return false;
+    return DesktopMiniFrame.setVisible(context, visible);
+  }
 
   /// 通知栏与桌面小组件的同步器（V1.0.0）
   late final TimerSurfaceSync _surfaces = TimerSurfaceSync(
@@ -97,14 +221,6 @@ class _FocusFlowAppState extends State<FocusFlowApp>
     goalMinutesOf: () => _appState.focusGoalMinutes,
     plansOf: () => _appState.todayPlans,
     isDark: _isDark,
-  );
-
-  /// 应用内轻提示（计时结束 / 计划提醒）
-  final NoticeCenter _notices = NoticeCenter();
-
-  /// 计划提醒的系统闹钟排程
-  late final PlanReminderScheduler _reminders = PlanReminderScheduler(
-    _surfaces.channel,
   );
 
   late final WebDavSyncService _syncService = WebDavSyncService(
@@ -117,13 +233,6 @@ class _FocusFlowAppState extends State<FocusFlowApp>
       _copyController.load();
       _themeController.load();
     },
-  );
-
-  /// 各页面工具栏上的同步按钮共用这一份状态：
-  /// 没配置 WebDAV 时按钮不出现，点一下就跑现有的 [WebDavSyncService.sync]
-  late final SyncShortcut _syncShortcut = SyncShortcut(
-    WebDavConfigStore(),
-    _syncService,
   );
   Timer? _autoSyncTimer;
   bool _autoSyncEnabled = false;
@@ -140,14 +249,11 @@ class _FocusFlowAppState extends State<FocusFlowApp>
   }
 
   Future<void> _runAutoSync() async {
-    if (!_autoSyncEnabled || !_appState.canSync || _syncService.isRunning) {
+    if (!_autoSyncEnabled || !_appState.canSync || _syncService.isRunning)
       return;
-    }
     final DateTime now = DateTime.now();
-    if (_suppressAutoSyncUntil != null &&
-        now.isBefore(_suppressAutoSyncUntil!)) {
+    if (_suppressAutoSyncUntil != null && now.isBefore(_suppressAutoSyncUntil!))
       return;
-    }
     try {
       await _syncService.sync(allowFirstMerge: false);
     } catch (_) {
@@ -180,7 +286,32 @@ class _FocusFlowAppState extends State<FocusFlowApp>
   @override
   void initState() {
     super.initState();
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      DesktopQuickRecord.handoffEditor = _openQuickRecordEditor;
+    }
     // 结束一次专注后写入内存统计（统计页立即可见）
+    widget.reminders
+      ?..onActivate = ((target) {
+        _noticeTarget.value = null;
+        _noticeTarget.value = target;
+        if (target.source != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final messenger = _noticeMessengerKey.currentState;
+            if (messenger == null) return;
+            messenger.showSnackBar(
+              SnackBar(
+                content: const Text('提醒已打开。'),
+                action: SnackBarAction(
+                  label: '10 分钟后提醒',
+                  onPressed: () => unawaited(_snoozeNotice(target)),
+                ),
+              ),
+            );
+          });
+        }
+      })
+      ..start();
     _timerController.onSessionFinished = _recordSession;
     // 启动时恢复的计时如果已经到点，补记这一次结果
     _timerController.deliverPendingSession();
@@ -191,52 +322,25 @@ class _FocusFlowAppState extends State<FocusFlowApp>
       ..onOpenTimer = _openTimerFromSurface
       ..onOpenPlans = _openPlansFromSurface
       ..onPermissionPrompt = _explainNotification
-      ..onTimerEnded = _onTimerEndedNotice
-      ..onPlanReminder = _onPlanReminderNotice
       ..start();
-    // 计划提醒：把未来还没到点的提醒排进系统闹钟
-    _appState.attachReminderScheduler(_reminders);
-    _appState.loadReminderSettings();
     // 今日时长 / 目标变化时，小组件的概览也要跟着刷新
     _appState.addListener(_onAppStateChanged);
+    widget.desktopControl
+      ?..showConsent = _confirmFromMcp
+      ..navigate = _navigateFromMcp
+      ..showCalendar = _showCalendarFromMcp
+      ..setMini = _setMiniFromMcp;
     _initializeAutoSync();
-    // 同步按钮是否需要出现，取决于设置页里有没有配好 WebDAV
-    _syncShortcut.load();
   }
 
-  /// 系统闹钟到点：计时结束。
-  ///
-  /// 原生侧会主动震动 + 发基本通知，这里只在通知不可用时用应用内提示兜底。
-  void _onTimerEndedNotice(Map<String, Object?> data) {
-    if (_surfaces.notificationsEnabled) {
-      return;
-    }
-    final String title = (data['title'] as String?)?.trim() ?? '';
-    final String body = (data['text'] as String?)?.trim() ?? '';
-    _notices.show(
-      InAppNotice(
-        title: title.isEmpty
-            ? _copyController.copy.notifCountdownTitleFallback
-            : title,
-        body: body.isEmpty ? _copyController.copy.notifCountdownFinished : body,
-        kind: NoticeKind.timerEnd,
-        createdAt: DateTime.now(),
-      ),
+  Future<void> _snoozeNotice(R2NoticeDestination target) async {
+    final saved = await widget.reminders?.snooze(
+      target,
+      const Duration(minutes: 10),
     );
-  }
-
-  /// 系统闹钟到点：计划提醒
-  void _onPlanReminderNotice(Map<String, Object?> data) {
-    final String title = (data['title'] as String?)?.trim() ?? '';
-    final String body = (data['text'] as String?)?.trim() ?? '';
-    _notices.show(
-      InAppNotice(
-        title: title.isEmpty ? _copyController.copy.planReminderDue : title,
-        body: body,
-        kind: NoticeKind.planReminder,
-        planId: data['planId'] as String?,
-        createdAt: DateTime.now(),
-      ),
+    if (!mounted) return;
+    _noticeMessengerKey.currentState?.showSnackBar(
+      SnackBar(content: Text(saved == true ? '将在 10 分钟后再次提醒。' : '提醒已失效或无法保存。')),
     );
   }
 
@@ -323,7 +427,10 @@ class _FocusFlowAppState extends State<FocusFlowApp>
     final DateTime startedAt =
         result.startedAt ??
         DateTime.now().subtract(Duration(seconds: result.seconds));
-    final DateTime endedAt = startedAt.add(Duration(seconds: result.seconds));
+    final intervals = result.focusIntervals;
+    final DateTime endedAt = intervals != null && intervals.isNotEmpty
+        ? intervals.last.end
+        : startedAt.add(Duration(seconds: result.seconds));
     final String title = (result.taskTitle ?? '').trim();
     _appState.recordSession(
       FocusSession(
@@ -333,6 +440,7 @@ class _FocusFlowAppState extends State<FocusFlowApp>
           mode: result.mode,
         ),
         taskId: result.taskId,
+        planLink: result.planLink,
         taskTitleSnapshot: title.isEmpty
             ? _copyController.copy.statsFocusUntitled
             : title,
@@ -340,6 +448,7 @@ class _FocusFlowAppState extends State<FocusFlowApp>
         startedAt: startedAt,
         endedAt: endedAt,
         actualFocusSeconds: result.seconds,
+        focusIntervals: intervals,
         targetSeconds: result.targetSeconds,
         completionReason: result.reason,
         pomodoroCompletedRounds: result.mode == TimerMode.pomodoro
@@ -357,8 +466,6 @@ class _FocusFlowAppState extends State<FocusFlowApp>
       case AppLifecycleState.resumed:
         _timerController.sync();
         _runAutoSync();
-        // 用户可能刚在设置页配好 / 清掉了 WebDAV，回到前台再读一次
-        _syncShortcut.load();
       case AppLifecycleState.paused:
         _timerController.handleAppPaused();
       case AppLifecycleState.inactive:
@@ -370,10 +477,21 @@ class _FocusFlowAppState extends State<FocusFlowApp>
 
   @override
   void dispose() {
+    if (DesktopQuickRecord.handoffEditor == _openQuickRecordEditor) {
+      DesktopQuickRecord.handoffEditor = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     _appState.removeListener(_onAppStateChanged);
     _autoSyncTimer?.cancel();
     _surfaces.stop();
+    widget.reminders?.stop();
+    _noticeTarget.dispose();
+    widget.desktopControl
+      ?..showConsent = null
+      ..navigate = null
+      ..showCalendar = null
+      ..setMini = null;
+    _calendarRequest.dispose();
     _destination.dispose();
     // 只销毁自己创建的实例：注入进来的由调用方负责（测试里各自清理）
     if (_ownsAppState) {
@@ -393,6 +511,7 @@ class _FocusFlowAppState extends State<FocusFlowApp>
 
   @override
   Widget build(BuildContext context) {
+    final desktop = defaultTargetPlatform == TargetPlatform.windows;
     return ListenableBuilder(
       // 主题与文案任一变化都重建一次根节点，保证全站同步
       listenable: Listenable.merge(<Listenable>[
@@ -410,52 +529,81 @@ class _FocusFlowAppState extends State<FocusFlowApp>
                 controller: _timerController,
                 child: SurfaceScope(
                   sync: _surfaces,
-                  child: SyncScope(
-                    shortcut: _syncShortcut,
-                    child: MaterialApp(
-                      title: _copyController.copy.appNameCn,
-                      debugShowCheckedModeBanner: false,
-                      navigatorKey: _navigatorKey,
-                      // 主色跟着用户选的配色走，深浅两套由同一个种子生成
-                      theme: AppTheme.build(
-                        Brightness.light,
-                        _themeController.seedColor,
-                      ),
-                      darkTheme: AppTheme.build(
-                        Brightness.dark,
-                        _themeController.seedColor,
-                      ),
-                      themeMode: _themeController.mode,
-                      // 限制系统字体缩放范围，避免极端字号把布局撑坏
-                      builder: (BuildContext context, Widget? child) {
-                        final MediaQueryData mediaQuery = MediaQuery.of(
-                          context,
-                        );
-                        return MediaQuery(
-                          data: mediaQuery.copyWith(
-                            textScaler: mediaQuery.textScaler.clamp(
-                              minScaleFactor: 0.9,
-                              maxScaleFactor: 1.25,
-                            ),
-                          ),
-                          // 应用内轻提示盖在整个导航栈之上：
-                          // 计时结束与计划提醒在前台时由它呈现，
-                          // 后台由主动震动 + 通知栏基本通知呈现，
-                          // 两者不会同时出现
-                          child: InAppNoticeHost(
-                            center: _notices,
-                            onTap: (InAppNotice notice) {
-                              if (notice.kind == NoticeKind.planReminder) {
-                                _destination.value = AppDestination.plans;
-                              } else {
-                                _openTimerFromSurface();
-                              }
-                            },
-                            child: child ?? const SizedBox.shrink(),
-                          ),
-                        );
-                      },
-                      home: MainShell(requested: _destination),
+                  child: MaterialApp(
+                    title: desktop
+                        ? LauncherBrand.forStyle(_copyController.style)
+                              .launcherName
+                        : _copyController.copy.appNameCn,
+                    debugShowCheckedModeBanner: false,
+                    navigatorKey: _navigatorKey,
+                    scaffoldMessengerKey: _noticeMessengerKey,
+                    locale: desktop ? const Locale('zh', 'CN') : null,
+                    supportedLocales: desktop
+                        ? const [Locale('zh', 'CN')]
+                        : const [Locale('en', 'US')],
+                    localizationsDelegates: desktop
+                        ? GlobalMaterialLocalizations.delegates
+                        : null,
+                    // 主色跟着用户选的配色走，深浅两套由同一个种子生成
+                    theme: AppTheme.build(
+                      Brightness.light,
+                      _themeController.seedColor,
+                      desktop: desktop,
+                    ),
+                    darkTheme: AppTheme.build(
+                      Brightness.dark,
+                      _themeController.seedColor,
+                      desktop: desktop,
+                    ),
+                    themeMode: _themeController.mode,
+                    // 限制系统字体缩放范围，避免极端字号把布局撑坏
+                    builder: (BuildContext context, Widget? child) {
+                      final MediaQueryData mediaQuery = MediaQuery.of(context);
+                      final frame = DesktopMiniFrame(
+                        child: child ?? const SizedBox.shrink(),
+                      );
+                      return MediaQuery(
+                        data: mediaQuery.copyWith(
+                          textScaler:
+                              (desktop
+                                      ? TextScaler.linear(
+                                          mediaQuery.textScaler.scale(16) /
+                                              16 *
+                                              1.07,
+                                        )
+                                      : mediaQuery.textScaler)
+                                  .clamp(
+                                    minScaleFactor: 0.9,
+                                    maxScaleFactor: 1.25,
+                                  ),
+                        ),
+                        child: desktop
+                            ? DesktopCaptionSync(
+                                playful:
+                                    LauncherBrand.forStyle(
+                                      _copyController.style,
+                                    ) ==
+                                    LauncherBrand.lazy,
+                                brightness: switch (_themeController.mode) {
+                                  ThemeMode.dark => Brightness.dark,
+                                  ThemeMode.light => Brightness.light,
+                                  ThemeMode.system =>
+                                    mediaQuery.platformBrightness,
+                                },
+                                title:
+                                    'FocusFlow',
+                                child: frame,
+                              )
+                            : frame,
+                      );
+                    },
+                    home: MainShell(
+                      requested: _destination,
+                      calendarRequest: _calendarRequest,
+                      dateEvents: widget.dateEvents,
+                      searchHistoryStore: widget.searchHistoryStore,
+                      noticeTarget: _noticeTarget,
+                      reminderRunner: widget.reminders,
                     ),
                   ),
                 ),

@@ -10,12 +10,24 @@ import '../statistics_page.dart';
 /// 统计属于「计时」这条线（数据全部来自计时产生的专注记录），
 /// 因此入口放在计时页，不再挂在首页。
 class StatsEntryButton extends StatelessWidget {
-  const StatsEntryButton({super.key});
+  const StatsEntryButton({super.key, this.showLabel = false});
+
+  final bool showLabel;
 
   @override
   Widget build(BuildContext context) {
     final AppPalette palette = AppPalette.of(context);
     final AppCopy copy = CopyScope.of(context);
+
+    if (showLabel) {
+      return TextButton.icon(
+        onPressed: () => Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => const StatisticsPage())),
+        icon: const Icon(Icons.insights_rounded, size: 17),
+        label: const Text('统计分析'),
+      );
+    }
 
     return Semantics(
       button: true,

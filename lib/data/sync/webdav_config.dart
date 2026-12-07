@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import '../../app/r2_preview_profile.dart';
 
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,7 +31,9 @@ class WebDavConfig {
   final bool allowInsecureHttp;
 
   bool get isConfigured =>
-      serverUrl.trim().isNotEmpty && username.trim().isNotEmpty && deviceId.isNotEmpty;
+      serverUrl.trim().isNotEmpty &&
+      username.trim().isNotEmpty &&
+      deviceId.isNotEmpty;
 
   WebDavConfig copyWith({
     String? deviceId,
@@ -67,15 +72,23 @@ class WebDavConfigStore {
   WebDavConfigStore({
     this.prefs,
     this.channel = const MethodChannel('focus_flow/secure'),
+    this.isolated = false,
   });
 
   final SharedPreferences? prefs;
   final MethodChannel channel;
+  final bool isolated;
+  static String? _previewPassword;
+  bool get _isolated =>
+      isolated ||
+      isAndroidR2Preview ||
+      Platform.environment['FOCUSFLOW_TEST_MODE'] == '1';
   static const String _configKey = 'focus_flow.webdav.config';
   static const String _passwordKey = 'focus_flow.webdav.password';
 
   Future<WebDavConfig> load() async {
-    final SharedPreferences store = prefs ?? await SharedPreferences.getInstance();
+    final SharedPreferences store =
+        prefs ?? await SharedPreferences.getInstance();
     final String? raw = store.getString(_configKey);
     final Map<String, Object?> saved = raw == null
         ? <String, Object?>{}
@@ -93,7 +106,8 @@ class WebDavConfigStore {
   }
 
   Future<void> save(WebDavConfig config) async {
-    final SharedPreferences store = prefs ?? await SharedPreferences.getInstance();
+    final SharedPreferences store =
+        prefs ?? await SharedPreferences.getInstance();
     await store.setString(_configKey, jsonEncode(config.toJson()));
   }
 
@@ -113,27 +127,41 @@ class WebDavConfigStore {
   }
 
   Future<String?> password() async {
+    if (_isolated) return _previewPassword;
     try {
-      return await channel.invokeMethod<String>('get', <String, Object?>{'key': _passwordKey});
+      return await channel.invokeMethod<String>('get', <String, Object?>{
+        'key': _passwordKey,
+      });
     } catch (_) {
       return null;
     }
   }
 
   Future<bool> savePassword(String password) async {
+    if (_isolated) {
+      _previewPassword = password;
+      return true;
+    }
     try {
       return await channel.invokeMethod<bool>('put', <String, Object?>{
             'key': _passwordKey,
             'value': password,
-          }) ?? false;
+          }) ??
+          false;
     } catch (_) {
       return false;
     }
   }
 
   Future<void> clearPassword() async {
+    if (_isolated) {
+      _previewPassword = null;
+      return;
+    }
     try {
-      await channel.invokeMethod<void>('remove', <String, Object?>{'key': _passwordKey});
+      await channel.invokeMethod<void>('remove', <String, Object?>{
+        'key': _passwordKey,
+      });
     } catch (_) {
       // 本地数据仍可正常使用
     }

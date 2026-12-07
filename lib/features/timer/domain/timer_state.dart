@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../r2/focus_activity_ledger.dart';
 import 'pomodoro_phase.dart';
+import '../../../shared/models/plan_focus_link.dart';
 import 'timer_mode.dart';
 import 'timer_status.dart';
 
@@ -28,6 +30,8 @@ class TimerState {
     this.taskId,
     this.taskTitle,
     this.sessionStartedAt,
+    this.planLink,
+    this.focusIntervals,
   });
 
   /// 全新状态：正计时、未开始
@@ -38,6 +42,7 @@ class TimerState {
       phase: PomodoroPhase.work,
       targetSeconds: 0,
       accumulatedSeconds: 0,
+      focusIntervals: const [],
     );
   }
 
@@ -77,6 +82,11 @@ class TimerState {
   /// 暂停继续会换一个新的；这里始终指向这一段专注的开头，
   /// 结算时用来写历史记录的起始时间与归属日期。
   final DateTime? sessionStartedAt;
+  final PlanFocusLink? planLink;
+
+  /// Closed running segments; null means the snapshot predates measurement or
+  /// an observed wall-clock rollback made absolute placement unreliable.
+  final List<FocusActivityInterval>? focusIntervals;
 
   /// 本次已经过去多少秒（基于时间戳现算）
   ///
@@ -95,7 +105,9 @@ class TimerState {
       return 0;
     }
     // 倒计时 / 番茄钟不允许超过目标时长，避免界面出现负数或超出刻度
-    if (mode != TimerMode.stopwatch && targetSeconds > 0 && elapsed > targetSeconds) {
+    if (mode != TimerMode.stopwatch &&
+        targetSeconds > 0 &&
+        elapsed > targetSeconds) {
       return targetSeconds;
     }
     return elapsed;
@@ -141,6 +153,8 @@ class TimerState {
     Object? taskId = _unset,
     Object? taskTitle = _unset,
     Object? sessionStartedAt = _unset,
+    Object? planLink = _unset,
+    Object? focusIntervals = _unset,
   }) {
     return TimerState(
       mode: mode ?? this.mode,
@@ -148,15 +162,24 @@ class TimerState {
       phase: phase ?? this.phase,
       targetSeconds: targetSeconds ?? this.targetSeconds,
       accumulatedSeconds: accumulatedSeconds ?? this.accumulatedSeconds,
-      startedAt:
-          identical(startedAt, _unset) ? this.startedAt : startedAt as DateTime?,
+      startedAt: identical(startedAt, _unset)
+          ? this.startedAt
+          : startedAt as DateTime?,
       completedWorkRounds: completedWorkRounds ?? this.completedWorkRounds,
       completionHandled: completionHandled ?? this.completionHandled,
-      resultSeconds:
-          identical(resultSeconds, _unset) ? this.resultSeconds : resultSeconds as int?,
+      resultSeconds: identical(resultSeconds, _unset)
+          ? this.resultSeconds
+          : resultSeconds as int?,
       taskId: identical(taskId, _unset) ? this.taskId : taskId as String?,
-      taskTitle:
-          identical(taskTitle, _unset) ? this.taskTitle : taskTitle as String?,
+      taskTitle: identical(taskTitle, _unset)
+          ? this.taskTitle
+          : taskTitle as String?,
+      focusIntervals: identical(focusIntervals, _unset)
+          ? this.focusIntervals
+          : focusIntervals as List<FocusActivityInterval>?,
+      planLink: identical(planLink, _unset)
+          ? this.planLink
+          : planLink as PlanFocusLink?,
       sessionStartedAt: identical(sessionStartedAt, _unset)
           ? this.sessionStartedAt
           : sessionStartedAt as DateTime?,
@@ -186,6 +209,9 @@ class TimerState {
       'taskId': taskId,
       'taskTitle': taskTitle,
       'sessionStart': sessionStartedAt?.millisecondsSinceEpoch,
+      if (focusIntervals != null)
+        'focusIntervals': [for (final span in focusIntervals!) span.toJson()],
+      if (planLink != null) 'r2PlanLink': planLink!.toJson(),
     };
   }
 
@@ -195,9 +221,12 @@ class TimerState {
   /// 由调用方回到「空闲」状态而不是带着半截数据运行。
   static TimerState? fromJson(Map<String, Object?> json) {
     final TimerMode? mode = TimerMode.fromStorage(json['mode'] as String?);
-    final TimerStatus? status = TimerStatus.fromStorage(json['status'] as String?);
-    final PomodoroPhase? phase =
-        PomodoroPhase.fromStorage(json['phase'] as String?);
+    final TimerStatus? status = TimerStatus.fromStorage(
+      json['status'] as String?,
+    );
+    final PomodoroPhase? phase = PomodoroPhase.fromStorage(
+      json['phase'] as String?,
+    );
     if (mode == null || status == null || phase == null) {
       return null;
     }
@@ -207,10 +236,10 @@ class TimerState {
     if (target == null || accumulated == null) {
       return null;
     }
-    if (target < 0 || target > _maxTargetSeconds) {
+    if (target < 0 || target > maxTargetSeconds) {
       return null;
     }
-    if (accumulated < 0 || accumulated > _maxTargetSeconds) {
+    if (accumulated < 0 || accumulated > maxTargetSeconds) {
       return null;
     }
 
@@ -220,7 +249,9 @@ class TimerState {
     }
 
     final int? startedMs = _asInt(json['startedAt']);
-    final int? result = json.containsKey('result') ? _asInt(json['result']) : null;
+    final int? result = json.containsKey('result')
+        ? _asInt(json['result'])
+        : null;
     if (json['result'] != null && result == null) {
       return null;
     }
@@ -260,6 +291,11 @@ class TimerState {
       resultSeconds: result,
       taskId: taskId as String?,
       taskTitle: taskTitle as String?,
+      planLink: PlanFocusLink.fromJson(json['r2PlanLink']),
+      focusIntervals: FocusActivityInterval.decode(
+        json['focusIntervals'],
+        expectedSeconds: accumulated,
+      ),
       sessionStartedAt: sessionStartMs == null || sessionStartMs <= 0
           ? null
           : DateTime.fromMillisecondsSinceEpoch(sessionStartMs),
@@ -267,7 +303,7 @@ class TimerState {
   }
 
   /// 最长 24 小时，与自定义倒计时上限一致
-  static const int _maxTargetSeconds = 24 * 60 * 60;
+  static const int maxTargetSeconds = 24 * 60 * 60;
 
   /// 轮数上限只是为了防止脏数据，正常一天不会到这个量级
   static const int _maxRounds = 10000;

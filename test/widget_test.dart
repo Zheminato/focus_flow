@@ -4,9 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:focus_flow/app/app.dart';
 import 'package:focus_flow/app/navigation/floating_nav_bar.dart';
 import 'package:focus_flow/app/navigation/main_shell.dart';
+import 'package:focus_flow/app/state/app_scope.dart';
+import 'package:focus_flow/shared/models/plan_entry.dart';
 import 'package:focus_flow/features/home/presentation/home_page.dart';
 import 'package:focus_flow/features/plans/presentation/plans_page.dart';
-import 'package:focus_flow/features/settings/presentation/settings_page.dart';
 import 'package:focus_flow/features/tasks/presentation/tasks_page.dart';
 
 /// 用一块较高的手机尺寸画布启动应用，保证首屏内容都能完成布局。
@@ -47,8 +48,7 @@ void main() {
     await tester.tap(navItem('计划'));
     await tester.pumpAndSettle();
     expect(find.byType(PlansPage), findsOneWidget);
-    // 日历改成页头的入口（点开是全屏月 / 周视图），页面本身只留日期条
-    expect(find.byIcon(Icons.calendar_month_rounded), findsOneWidget);
+    expect(find.text('回到今天'), findsOneWidget);
     expect(find.text('添加计划'), findsOneWidget);
 
     await tester.tap(navItem('四象限'));
@@ -100,34 +100,32 @@ void main() {
     expect(find.byType(TasksPage), findsOneWidget);
   });
 
-  testWidgets('主题切换入口挪到设置页，深浅仍能切换', (WidgetTester tester) async {
+  testWidgets('可以切换浅色与深色主题', (WidgetTester tester) async {
     await pumpApp(tester);
 
-    Brightness brightnessOn(Finder finder) =>
-        Theme.of(tester.element(finder)).brightness;
+    Brightness currentBrightness() =>
+        Theme.of(tester.element(find.byType(MainShell))).brightness;
 
     // 默认跟随系统，测试环境为浅色
-    expect(brightnessOn(find.byType(MainShell)), Brightness.light);
+    expect(currentBrightness(), Brightness.light);
 
-    // V1.1.0：首页工具栏不再放主题开关（那个位置给了同步按钮），
-    // 主题改成从设置页切换，功能一项没少
-    expect(
+    await tester.tap(
       find.descendant(
         of: find.byType(HomePage),
         matching: find.byIcon(Icons.dark_mode_outlined),
       ),
-      findsNothing,
     );
-    await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
+    expect(currentBrightness(), Brightness.dark);
 
-    await tester.tap(find.byIcon(Icons.dark_mode_outlined));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(HomePage),
+        matching: find.byIcon(Icons.light_mode_outlined),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(brightnessOn(find.byType(SettingsPage)), Brightness.dark);
-
-    await tester.tap(find.byIcon(Icons.light_mode_outlined));
-    await tester.pumpAndSettle();
-    expect(brightnessOn(find.byType(SettingsPage)), Brightness.light);
+    expect(currentBrightness(), Brightness.light);
   });
 
   testWidgets('可以勾选今天的计划', (WidgetTester tester) async {
@@ -141,11 +139,18 @@ void main() {
     );
     expect(plan, findsOneWidget);
 
-    await tester.tap(plan);
+    final state = AppScope.of(tester.element(find.byType(HomePage)));
+    final entry = state.todayPlans.singleWhere((entry) => entry.title == title);
+    final row = find.byKey(ValueKey(entry.id));
+    final checkbox = find.descendant(of: row, matching: find.byType(Checkbox));
+    expect(tester.widget<Checkbox>(checkbox).value, isFalse);
+    await tester.tap(checkbox);
     await tester.pumpAndSettle();
 
+    expect(tester.widget<Checkbox>(checkbox).value, isTrue);
+    expect(state.planById(entry.id)?.status, PlanStatus.completed);
     expect(
-      DefaultTextStyle.of(tester.element(plan)).style.decoration,
+      tester.widget<Text>(plan).style?.decoration,
       TextDecoration.lineThrough,
     );
   });

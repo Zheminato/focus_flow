@@ -7,13 +7,15 @@ import '../../../app/state/app_state.dart';
 import '../../../shared/models/inbox_note.dart';
 import '../../../shared/models/plan_entry.dart';
 import '../../../shared/utils/feedback.dart';
+import '../../../shared/widgets/adaptive_editor_route.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/progress.dart';
+import '../../../shared/widgets/theme_toggle_button.dart';
 import '../../plans/presentation/widgets/plan_editor_sheet.dart';
-import '../../sync/presentation/widgets/sync_quick_button.dart';
+import '../../plans/presentation/widgets/planner_interactions.dart';
 import 'widgets/inbox_composer.dart';
 import 'widgets/inbox_note_card.dart';
 
@@ -45,10 +47,14 @@ class InboxPage extends StatelessWidget {
     AppState state,
     InboxNote note,
   ) async {
+    if (PlannerInteractions.r2IntakeEnabled) {
+      await PlannerInteractions(context).openInboxPromotion(note);
+      return;
+    }
     final AppCopy copy = CopyScope.of(context);
     PlanEntry? created;
 
-    await showModalBottomSheet<void>(
+    await showAdaptiveEditor<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext sheetContext) {
@@ -56,7 +62,15 @@ class InboxPage extends StatelessWidget {
           initialDay: state.today,
           initialTitle: note.content,
           onSubmit: (PlanEditorResult result) {
-            created = state.createPlan(title: result.title, at: result.at);
+            created = state.createPlan(
+              title: result.title,
+              at: result.at,
+              note: result.note,
+              quadrant: result.quadrant,
+              schedule: result.schedule,
+              deadline: result.deadline,
+              deadlineHasTime: result.deadlineHasTime,
+            );
           },
         );
       },
@@ -102,7 +116,7 @@ class InboxPage extends StatelessWidget {
         PageHeader(
           title: copy.inboxTitle,
           subtitle: copy.inboxSubtitle,
-          trailing: const SyncQuickButton(),
+          trailing: const ThemeToggleButton(),
         ),
         const SizedBox(height: 20),
         InboxComposer(onSubmit: state.addNote),

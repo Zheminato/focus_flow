@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../shared/models/inbox_note.dart';
 import '../../shared/models/plan_entry.dart';
+import '../repositories/sqlite_plan_repository.dart';
 import '../../shared/models/task_item.dart';
 import '../../shared/models/timer_group.dart';
 import '../storage/json_store.dart';
@@ -86,15 +87,28 @@ class LegacyDataMigration {
       return LegacyMigrationReport.skipped;
     }
 
-    final List<TaskItem> tasks = _parseList(prefs, StorageKeys.tasks, TaskItem.fromJson);
-    final List<PlanEntry> plans = _parseList(prefs, StorageKeys.plans, PlanEntry.fromJson);
-    final List<InboxNote> notes = _parseList(prefs, StorageKeys.notes, InboxNote.fromJson);
+    final List<TaskItem> tasks = _parseList(
+      prefs,
+      StorageKeys.tasks,
+      TaskItem.fromJson,
+    );
+    final List<PlanEntry> plans = _parseList(
+      prefs,
+      StorageKeys.plans,
+      PlanEntry.fromJson,
+    );
+    final List<InboxNote> notes = _parseList(
+      prefs,
+      StorageKeys.notes,
+      InboxNote.fromJson,
+    );
     final List<TimerGroup> groups = _parseList(
       prefs,
       StorageKeys.taskGroups,
       TimerGroup.fromJson,
     );
-    final bool hasActiveTimer = prefs.getString(StorageKeys.activeTimer) != null;
+    final bool hasActiveTimer =
+        prefs.getString(StorageKeys.activeTimer) != null;
 
     if (tasks.isEmpty &&
         plans.isEmpty &&
@@ -114,50 +128,30 @@ class LegacyDataMigration {
         for (final PlanEntry plan in plans) {
           await txn.insert(
             'plans',
-            <String, Object?>{
-              'id': plan.id,
-              'title': plan.title,
-              'at': plan.at.millisecondsSinceEpoch,
-              'note': plan.note,
-              'quadrant': plan.quadrant.name,
-              'is_done': plan.isDone ? 1 : 0,
-              'created_at': plan.createdAt.millisecondsSinceEpoch,
-            },
+            SqlitePlanRepository.toDatabaseRow(plan),
             conflictAlgorithm: ConflictAlgorithm.ignore,
           );
         }
         for (final InboxNote note in notes) {
-          await txn.insert(
-            'inbox_notes',
-            <String, Object?>{
-              'id': note.id,
-              'content': note.content,
-              'created_at': note.createdAt.millisecondsSinceEpoch,
-              'category': note.category,
-            },
-            conflictAlgorithm: ConflictAlgorithm.ignore,
-          );
+          await txn.insert('inbox_notes', <String, Object?>{
+            'id': note.id,
+            'content': note.content,
+            'created_at': note.createdAt.millisecondsSinceEpoch,
+            'category': note.category,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
         }
         for (final TimerGroup group in groups) {
-          await txn.insert(
-            'timer_groups',
-            <String, Object?>{
-              'id': group.id,
-              'title': group.title,
-              'created_at': group.createdAt.millisecondsSinceEpoch,
-            },
-            conflictAlgorithm: ConflictAlgorithm.ignore,
-          );
+          await txn.insert('timer_groups', <String, Object?>{
+            'id': group.id,
+            'title': group.title,
+            'created_at': group.createdAt.millisecondsSinceEpoch,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
           for (int i = 0; i < group.taskIds.length; i++) {
-            await txn.insert(
-              'timer_group_items',
-              <String, Object?>{
-                'group_id': group.id,
-                'task_id': group.taskIds[i],
-                'position': i,
-              },
-              conflictAlgorithm: ConflictAlgorithm.ignore,
-            );
+            await txn.insert('timer_group_items', <String, Object?>{
+              'group_id': group.id,
+              'task_id': group.taskIds[i],
+              'position': i,
+            }, conflictAlgorithm: ConflictAlgorithm.ignore);
           }
         }
 
@@ -180,11 +174,7 @@ class LegacyDataMigration {
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       });
     } catch (error) {
-      return LegacyMigrationReport(
-        ran: true,
-        failed: true,
-        error: error,
-      );
+      return LegacyMigrationReport(ran: true, failed: true, error: error);
     }
 
     return LegacyMigrationReport(
@@ -203,33 +193,25 @@ class LegacyDataMigration {
     TaskItem task,
     int sortOrder,
   ) async {
-    await txn.insert(
-      'tasks',
-      <String, Object?>{
-        'id': task.id,
-        'title': task.title,
-        'created_at': task.createdAt.millisecondsSinceEpoch,
-        'quadrant': task.quadrant.name,
-        'tag': task.tag,
-        'is_done': task.isDone ? 1 : 0,
-        'sort_order': sortOrder,
-      },
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
-    await txn.insert(
-      'task_timer_configs',
-      <String, Object?>{
-        'task_id': task.id,
-        'mode': task.timerConfig.mode.storageValue,
-        'countdown_minutes': task.timerConfig.countdownMinutes,
-        'focus_minutes': task.timerConfig.focusMinutes,
-        'short_break_minutes': task.timerConfig.shortBreakMinutes,
-        'long_break_minutes': task.timerConfig.longBreakMinutes,
-        'long_break_interval': task.timerConfig.longBreakInterval,
-        'target_focus_rounds': task.timerConfig.targetFocusRounds,
-      },
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
+    await txn.insert('tasks', <String, Object?>{
+      'id': task.id,
+      'title': task.title,
+      'created_at': task.createdAt.millisecondsSinceEpoch,
+      'quadrant': task.quadrant.name,
+      'tag': task.tag,
+      'is_done': task.isDone ? 1 : 0,
+      'sort_order': sortOrder,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await txn.insert('task_timer_configs', <String, Object?>{
+      'task_id': task.id,
+      'mode': task.timerConfig.mode.storageValue,
+      'countdown_minutes': task.timerConfig.countdownMinutes,
+      'focus_minutes': task.timerConfig.focusMinutes,
+      'short_break_minutes': task.timerConfig.shortBreakMinutes,
+      'long_break_minutes': task.timerConfig.longBreakMinutes,
+      'long_break_interval': task.timerConfig.longBreakInterval,
+      'target_focus_rounds': task.timerConfig.targetFocusRounds,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
   static Future<void> _verify(
@@ -241,8 +223,16 @@ class LegacyDataMigration {
   ) async {
     await _ensureAllPresent(txn, 'tasks', tasks.map((TaskItem t) => t.id));
     await _ensureAllPresent(txn, 'plans', plans.map((PlanEntry p) => p.id));
-    await _ensureAllPresent(txn, 'inbox_notes', notes.map((InboxNote n) => n.id));
-    await _ensureAllPresent(txn, 'timer_groups', groups.map((TimerGroup g) => g.id));
+    await _ensureAllPresent(
+      txn,
+      'inbox_notes',
+      notes.map((InboxNote n) => n.id),
+    );
+    await _ensureAllPresent(
+      txn,
+      'timer_groups',
+      groups.map((TimerGroup g) => g.id),
+    );
   }
 
   static Future<void> _ensureAllPresent(

@@ -24,8 +24,7 @@ void main() {
 
   /// 模拟「进程被杀后重新启动」：用同一份存储、同一个时钟新建控制器
   Future<TimerController> restart() async {
-    final TimerController next =
-        TimerController(clock: clock, store: store);
+    final TimerController next = TimerController(clock: clock, store: store);
     await next.restore();
     addTearDown(next.dispose);
     return next;
@@ -106,8 +105,10 @@ void main() {
 
       clock.advance(const Duration(minutes: 5));
       final List<int> recorded = <int>[];
-      final TimerController restored =
-          TimerController(clock: clock, store: store);
+      final TimerController restored = TimerController(
+        clock: clock,
+        store: store,
+      );
       addTearDown(restored.dispose);
       await restored.restore();
       restored.onSessionFinished = (result) => recorded.add(result.seconds);
@@ -132,6 +133,26 @@ void main() {
       expect(restored.status, TimerStatus.running);
       expect(restored.state.completedWorkRounds, 1);
       expect(restored.displaySeconds, 3 * 60);
+    });
+
+    test('完成休息后重开不能把休息补记成专注记录', () async {
+      controller.selectMode(TimerMode.pomodoro);
+      controller.start();
+      clock.advance(const Duration(minutes: 25));
+      controller.sync();
+      controller.startBreak();
+      clock.advance(const Duration(minutes: 5));
+      controller.sync();
+      await controller.flush();
+
+      final restored = await restart();
+      expect(restored.status, TimerStatus.finished);
+      expect(restored.state.phase, PomodoroPhase.shortBreak);
+      expect(restored.state.completedWorkRounds, 1);
+      final seconds = <int>[];
+      restored.onSessionFinished = (result) => seconds.add(result.seconds);
+      restored.deliverPendingSession();
+      expect(seconds, isEmpty);
     });
 
     test('重复恢复不会重复增加轮数', () async {

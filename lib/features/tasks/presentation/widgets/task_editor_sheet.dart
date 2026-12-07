@@ -2,32 +2,18 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
-import '../../../../app/state/app_scope.dart';
-import '../../../../app/state/app_state.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../features/timer/domain/timer_mode.dart';
 import '../../../../shared/models/task_item.dart';
-import '../../../../shared/models/tag.dart';
 import '../../../../shared/models/task_timer_config.dart';
-import '../../../../shared/utils/feedback.dart';
-import '../../../../shared/widgets/tag_chips.dart';
-import 'tag_manager_sheet.dart';
-import 'template_strip.dart';
 
 /// 编辑界面的提交结果。
 @immutable
 class TaskEditorResult {
-  const TaskEditorResult({
-    required this.title,
-    required this.timerConfig,
-    this.tagIds = const <String>[],
-  });
+  const TaskEditorResult({required this.title, required this.timerConfig});
 
   final String title;
   final TaskTimerConfig timerConfig;
-
-  /// 选中的标签（V1.1.0）
-  final List<String> tagIds;
 }
 
 /// 新增 / 编辑待办的统一弹窗。
@@ -47,15 +33,6 @@ class TaskEditorSheet extends StatefulWidget {
     this.initialTask,
     this.onDelete,
     this.onDuplicate,
-    this.onArchive,
-    this.onRestore,
-    this.initialTitleText,
-    this.initialConfig,
-    this.heading,
-    this.titleHint,
-    this.submitLabel,
-    this.showTags = true,
-    this.showTemplates = true,
   });
 
   /// 有值即编辑模式
@@ -69,49 +46,20 @@ class TaskEditorSheet extends StatefulWidget {
   /// 编辑模式下复制一条同样的待办
   final VoidCallback? onDuplicate;
 
-  /// 编辑模式下把这条收进归档
-  final VoidCallback? onArchive;
-
-  /// 归档视图里把它恢复出来
-  final VoidCallback? onRestore;
-
-  /// 无 [initialTask] 时预填的名称（模板编辑用）
-  final String? initialTitleText;
-
-  /// 无 [initialTask] 时预填的计时参数（模板编辑用）
-  final TaskTimerConfig? initialConfig;
-
-  /// 覆盖标题 / 输入提示 / 提交按钮文案（模板编辑用）
-  final String? heading;
-  final String? titleHint;
-  final String? submitLabel;
-
-  /// 是否显示标签选择（模板没有标签）
-  final bool showTags;
-
-  /// 是否显示计时模板条（模板编辑时不需要再套模板）
-  final bool showTemplates;
-
   @override
   State<TaskEditorSheet> createState() => _TaskEditorSheetState();
 }
 
 class _TaskEditorSheetState extends State<TaskEditorSheet> {
   late final TextEditingController _titleController = TextEditingController(
-    text: widget.initialTask?.title ?? widget.initialTitleText ?? '',
+    text: widget.initialTask?.title ?? '',
   );
 
+  late TimerMode _mode =
+      widget.initialTask?.timerConfig.mode ?? TimerMode.stopwatch;
+
   late final TaskTimerConfig _initialConfig =
-      widget.initialTask?.timerConfig ??
-      widget.initialConfig ??
-      const TaskTimerConfig();
-
-  late TimerMode _mode = _initialConfig.mode;
-
-  /// 选中的标签 id（V1.1.0）
-  late final List<String> _tagIds = <String>[
-    ...?widget.initialTask?.tagIds,
-  ];
+      widget.initialTask?.timerConfig ?? const TaskTimerConfig();
 
   late final TextEditingController _countdownController = _numberController(
     _initialConfig.countdownMinutes,
@@ -174,9 +122,16 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
     return value;
   }
 
-  /// 从表单里收集参数；校验失败时返回 null（错误已经写进 [_numberErrors]）
-  TaskTimerConfig? _collectConfig(AppCopy copy) {
+  void _submit() {
+    final AppCopy copy = CopyScope.of(context);
     _numberErrors.clear();
+    final String title = _titleController.text.trim();
+    _titleInvalid = title.isEmpty;
+    if (_titleInvalid) {
+      setState(() {});
+      return;
+    }
+
     TaskTimerConfig config = _initialConfig.copyWith(mode: _mode);
     bool valid = true;
 
@@ -245,79 +200,19 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
       }
     }
 
-    return valid ? config : null;
-  }
+    if (!valid) {
+      setState(() {});
+      return;
+    }
 
-  void _submit() {
-    final AppCopy copy = CopyScope.of(context);
-    final String title = _titleController.text.trim();
-    _titleInvalid = title.isEmpty;
-    if (_titleInvalid) {
-      setState(() {});
-      return;
-    }
-    final TaskTimerConfig? config = _collectConfig(copy);
-    if (config == null) {
-      setState(() {});
-      return;
-    }
-    widget.onSubmit(
-      TaskEditorResult(
-        title: title,
-        timerConfig: config,
-        tagIds: List<String>.of(_tagIds),
-      ),
-    );
+    widget.onSubmit(TaskEditorResult(title: title, timerConfig: config));
     Navigator.of(context).pop();
-  }
-
-  /// 把当前表单的参数存成一个新模板
-  Future<void> _saveAsTemplate() async {
-    final AppState state = AppScope.of(context);
-    final AppCopy copy = CopyScope.of(context);
-    final TaskTimerConfig? config = _collectConfig(copy);
-    if (config == null) {
-      setState(() {});
-      return;
-    }
-    final String name = _titleController.text.trim().isEmpty
-        ? copy.templateSectionTitle
-        : _titleController.text.trim();
-    if (state.addTimerTemplate(name: name, config: config) != null) {
-      showAppToast(context, copy.templateCreatedToast);
-    }
-  }
-
-  /// 套用模板：把参数回填进各个输入框
-  void _applyTemplate(TaskTimerConfig config) {
-    setState(() {
-      _mode = config.mode;
-      _countdownController.text = '${config.countdownMinutes}';
-      _focusController.text = '${config.focusMinutes}';
-      _shortBreakController.text = '${config.shortBreakMinutes}';
-      _longBreakController.text = '${config.longBreakMinutes}';
-      _intervalController.text = '${config.longBreakInterval}';
-      _roundsController.text = '${config.targetFocusRounds}';
-      _numberErrors.clear();
-    });
-  }
-
-  /// 就地新建一个标签并自动选中
-  Future<void> _createTagInline() async {
-    final String? id = await showCreateTagDialog(context, scope: TagScope.task);
-    if (id == null || !mounted) {
-      return;
-    }
-    setState(() => _tagIds.add(id));
   }
 
   @override
   Widget build(BuildContext context) {
     final TextTheme textTheme = Theme.of(context).textTheme;
     final AppCopy copy = CopyScope.of(context);
-    final List<Tag> allTags = widget.showTags
-        ? AppScope.of(context).taskTags
-        : const <Tag>[];
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -331,8 +226,7 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  widget.heading ??
-                      (_isEditing ? copy.taskEditTitle : copy.taskSheetTitle),
+                  _isEditing ? copy.taskEditTitle : copy.taskSheetTitle,
                   style: textTheme.titleLarge,
                 ),
                 const SizedBox(height: 16),
@@ -347,32 +241,10 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
                     }
                   },
                   decoration: InputDecoration(
-                    hintText: widget.titleHint ?? copy.taskSheetHint,
+                    hintText: copy.taskSheetHint,
                     errorText: _titleInvalid ? copy.planTitleRequired : null,
                   ),
                 ),
-                if (widget.showTags) ...<Widget>[
-                  const SizedBox(height: 16),
-                  _SectionLabel(text: copy.tagLabelPrefix),
-                  const SizedBox(height: 8),
-                  TagChips(
-                    tags: allTags,
-                    selected: _tagIds,
-                    onToggle: (String id) => setState(() {
-                      if (!_tagIds.remove(id)) {
-                        _tagIds.add(id);
-                      }
-                    }),
-                    onCreate: _createTagInline,
-                  ),
-                ],
-                if (widget.showTemplates) ...<Widget>[
-                  const SizedBox(height: 18),
-                  TemplateStrip(
-                    onApply: _applyTemplate,
-                    onSaveCurrent: _saveAsTemplate,
-                  ),
-                ],
                 const SizedBox(height: 18),
                 _SectionLabel(text: copy.taskEditorTimerSection),
                 const SizedBox(height: 10),
@@ -467,10 +339,7 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
                   child: FilledButton(
                     onPressed: _submit,
                     child: Text(
-                      widget.submitLabel ??
-                          (_isEditing
-                              ? copy.taskEditSubmit
-                              : copy.taskSheetSubmit),
+                      _isEditing ? copy.taskEditSubmit : copy.taskSheetSubmit,
                     ),
                   ),
                 ),
@@ -478,27 +347,6 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
                   const SizedBox(height: 4),
                   Row(
                     children: <Widget>[
-                      if (widget.onArchive != null)
-                        TextButton.icon(
-                          onPressed: () {
-                            Navigator.of(context).pop();
-                            widget.onArchive!.call();
-                          },
-                          icon: const Icon(
-                            Icons.inventory_2_outlined,
-                            size: 15,
-                          ),
-                          label: Text(copy.tasksArchiveAction),
-                        ),
-                      if (widget.onRestore != null)
-                        TextButton.icon(
-                          onPressed: () {
-                            Navigator.of(context).pop();
-                            widget.onRestore!.call();
-                          },
-                          icon: const Icon(Icons.unarchive_outlined, size: 15),
-                          label: Text(copy.tasksRestoreAction),
-                        ),
                       if (widget.onDuplicate != null)
                         TextButton.icon(
                           onPressed: () {
@@ -672,5 +520,3 @@ class _NumberField extends StatelessWidget {
     );
   }
 }
-
-/// 标签多选：点一下加上，再点一下取消；末尾的加号就地新建

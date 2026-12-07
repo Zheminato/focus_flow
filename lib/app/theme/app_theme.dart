@@ -34,12 +34,39 @@ class AppDimens {
   );
 }
 
+/// V9.1 desktop geometry, shared by the shell and Material controls.
+/// These are logical pixels; the Windows runner owns physical window limits.
+class R2DesktopMetrics {
+  const R2DesktopMetrics._();
+
+  static const double controlRadius = 6;
+  static const double cardRadius = 12;
+  static const double controlHeight = 36;
+  static const double searchStripHeight = 36;
+  static const double navExpandedWidth = 208;
+  static const double navCompactWidth = 60;
+  static const double navCompactBreakpoint = 880;
+  static const double iconSize = 20;
+  static const double pagePadding = 24;
+}
+
 /// FocusFlow 主题。
 ///
 /// 采用 Material 3 + [ColorScheme.fromSeed]，主色由用户的主题设置决定
 /// （默认是 V0.6.0 起的天青 #7C9DBF），再叠加自定义色板 [AppPalette]，
 /// 得到「米白 / 深灰」两套干净克制的配色。
 class AppTheme {
+  static ({Color background, Color foreground}) desktopCaptionColors(
+    Brightness brightness,
+  ) => brightness == Brightness.dark
+      ? (
+          background: const Color(0xff20242b),
+          foreground: const Color(0xffe9edf3),
+        )
+      : (
+          background: const Color(0xfff4f5f7),
+          foreground: const Color(0xff252a32),
+        );
   const AppTheme._();
 
   /// 默认主色种子：天青（与 [ThemePreset.defaultPreset] 一致）
@@ -56,9 +83,35 @@ class AppTheme {
   /// 一个主色要同时能撑起浅色和深色：这里用 HSL 把「浅色模式的主色」
   /// 压到较深的明度、「深色模式的主色」提到较亮的明度，
   /// 保证文字与背景始终有足够对比度。
-  static ThemeData build(Brightness brightness, Color seed) {
+  static ThemeData build(
+    Brightness brightness,
+    Color seed, {
+    bool desktop = false,
+  }) {
     final bool isLight = brightness == Brightness.light;
-    final AppPalette palette = AppPalette.fromSeed(seed, brightness);
+    final AppPalette oldPalette = AppPalette.fromSeed(seed, brightness);
+    final palette = desktop
+        ? oldPalette.copyWith(
+            background: isLight
+                ? const Color(0xFFF4F5F7)
+                : const Color(0xFF20242B),
+            card: isLight ? const Color(0xFFFFFFFF) : const Color(0xFF272C34),
+            cardSubtle: isLight
+                ? const Color(0xFFF3F5F8)
+                : const Color(0xFF303742),
+            border: isLight ? const Color(0xFFE4E7EC) : const Color(0xFF3A414C),
+            textPrimary: isLight
+                ? const Color(0xFF252A32)
+                : const Color(0xFFE9EDF3),
+            textSecondary: isLight
+                ? const Color(0xFF626B79)
+                : const Color(0xFFABB4C2),
+            textTertiary: isLight
+                ? const Color(0xFF697384)
+                : const Color(0xFFA2ACBB),
+            track: isLight ? const Color(0xFFE8ECF2) : const Color(0xFF3B4553),
+          )
+        : oldPalette;
     final HSLColor hsl = HSLColor.fromColor(seed);
     final double saturation = hsl.saturation.clamp(0.10, 0.45);
 
@@ -70,10 +123,26 @@ class AppTheme {
       brightness: brightness,
     );
 
+    final r2Accent = seed == seedColor
+        ? (isLight ? const Color(0xFF426B9F) : const Color(0xFFA0BCE4))
+        : tone(isLight ? 0.34 : 0.74);
+    final r2Selected = seed == seedColor
+        ? (isLight ? const Color(0xFFE5EDF8) : const Color(0xFF35465E))
+        : tone(isLight ? 0.90 : 0.26);
+    final OutlinedBorder buttonShape = desktop
+        ? RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(R2DesktopMetrics.controlRadius),
+          )
+        : const StadiumBorder();
     final ColorScheme scheme = base.copyWith(
-      primary: isLight ? tone(0.34) : tone(0.74),
+      primary: desktop ? r2Accent : (isLight ? tone(0.34) : tone(0.74)),
       onPrimary: isLight ? const Color(0xFFFFFFFF) : tone(0.12),
-      primaryContainer: isLight ? tone(0.90) : tone(0.26),
+      primaryContainer: desktop
+          ? r2Selected
+          : (isLight ? tone(0.90) : tone(0.26)),
+      error: desktop
+          ? (isLight ? const Color(0xFFB94747) : const Color(0xFFF1A1A1))
+          : base.error,
       onPrimaryContainer: isLight ? tone(0.18) : tone(0.90),
       secondary: isLight ? tone(0.45) : tone(0.66),
       onSecondary: isLight ? const Color(0xFFFFFFFF) : tone(0.14),
@@ -93,6 +162,17 @@ class AppTheme {
       surfaceContainerHighest: palette.cardSubtle,
     );
 
+    final inputRadius = BorderRadius.circular(
+      desktop ? R2DesktopMetrics.controlRadius : AppDimens.smallRadius,
+    );
+    final inputOutline = desktop
+        ? BorderSide(color: palette.border)
+        : BorderSide.none;
+    final desktopDialogShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(R2DesktopMetrics.cardRadius),
+      side: BorderSide(color: palette.border),
+    );
+
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
@@ -102,7 +182,42 @@ class AppTheme {
       splashFactory: InkSparkle.splashFactory,
       extensions: <ThemeExtension<dynamic>>[palette],
       textTheme: AppTypography.textTheme(palette),
-      iconTheme: IconThemeData(color: palette.textSecondary, size: 22),
+      iconTheme: IconThemeData(
+        color: palette.textSecondary,
+        size: desktop ? R2DesktopMetrics.iconSize : 22,
+      ),
+      dialogTheme: desktop
+          ? DialogThemeData(
+              backgroundColor: palette.card,
+              surfaceTintColor: Colors.transparent,
+              elevation: 6,
+              shape: desktopDialogShape,
+            )
+          : null,
+      datePickerTheme: desktop
+          ? DatePickerThemeData(
+              backgroundColor: palette.card,
+              surfaceTintColor: Colors.transparent,
+              shape: desktopDialogShape,
+            )
+          : null,
+      timePickerTheme: desktop
+          ? TimePickerThemeData(
+              backgroundColor: palette.card,
+              shape: desktopDialogShape,
+            )
+          : null,
+      popupMenuTheme: desktop
+          ? PopupMenuThemeData(
+              color: palette.card,
+              surfaceTintColor: Colors.transparent,
+              elevation: 4,
+              shape: RoundedRectangleBorder(
+                borderRadius: inputRadius,
+                side: BorderSide(color: palette.border),
+              ),
+            )
+          : null,
       dividerTheme: DividerThemeData(
         color: palette.border,
         thickness: 1,
@@ -128,14 +243,16 @@ class AppTheme {
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimens.cardRadius),
+          borderRadius: BorderRadius.circular(
+            desktop ? R2DesktopMetrics.cardRadius : AppDimens.cardRadius,
+          ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(0, 52),
+          minimumSize: Size(0, desktop ? R2DesktopMetrics.controlHeight : 52),
           padding: const EdgeInsets.symmetric(horizontal: 24),
-          shape: const StadiumBorder(),
+          shape: buttonShape,
           textStyle: const TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w600,
@@ -145,11 +262,11 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(0, 48),
+          minimumSize: Size(0, desktop ? R2DesktopMetrics.controlHeight : 48),
           padding: const EdgeInsets.symmetric(horizontal: 20),
           foregroundColor: scheme.primary,
           side: BorderSide(color: palette.border),
-          shape: const StadiumBorder(),
+          shape: buttonShape,
           textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         ),
       ),
@@ -158,8 +275,11 @@ class AppTheme {
           minimumSize: const Size(0, 40),
           padding: const EdgeInsets.symmetric(horizontal: 12),
           foregroundColor: scheme.primary,
-          shape: const StadiumBorder(),
-          textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+          shape: buttonShape,
+          textStyle: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
@@ -185,26 +305,44 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationThemeData(
         filled: true,
-        fillColor: palette.cardSubtle,
+        fillColor: desktop ? palette.card : palette.cardSubtle,
         isDense: true,
         hintStyle: TextStyle(
           fontSize: 13.5,
           fontWeight: FontWeight.w400,
           color: palette.textTertiary,
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: desktop ? 12 : 16,
+          vertical: desktop ? 10 : 15,
+        ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDimens.smallRadius),
-          borderSide: BorderSide.none,
+          borderRadius: inputRadius,
+          borderSide: inputOutline,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDimens.smallRadius),
-          borderSide: BorderSide.none,
+          borderRadius: inputRadius,
+          borderSide: inputOutline,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(AppDimens.smallRadius),
-          borderSide: BorderSide(color: scheme.primary, width: 1.3),
+          borderRadius: inputRadius,
+          borderSide: BorderSide(
+            color: scheme.primary,
+            width: desktop ? 2 : 1.3,
+          ),
         ),
+        errorBorder: desktop
+            ? OutlineInputBorder(
+                borderRadius: inputRadius,
+                borderSide: BorderSide(color: scheme.error),
+              )
+            : null,
+        focusedErrorBorder: desktop
+            ? OutlineInputBorder(
+                borderRadius: inputRadius,
+                borderSide: BorderSide(color: scheme.error, width: 2),
+              )
+            : null,
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: scheme.primary,
@@ -223,24 +361,27 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         modalElevation: 0,
-        showDragHandle: true,
+        showDragHandle: !desktop,
         dragHandleColor: palette.border,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(desktop ? R2DesktopMetrics.cardRadius : 28),
+          ),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: isLight ? palette.textPrimary : palette.cardSubtle,
+        actionTextColor: isLight ? palette.card : palette.textPrimary,
         contentTextStyle: TextStyle(
           fontSize: 13.5,
           color: isLight ? palette.card : palette.textPrimary,
         ),
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppDimens.smallRadius),
-        ),
-        insetPadding: const EdgeInsets.fromLTRB(20, 0, 20, 112),
+        shape: RoundedRectangleBorder(borderRadius: inputRadius),
+        insetPadding: desktop
+            ? const EdgeInsets.fromLTRB(24, 0, 24, 20)
+            : const EdgeInsets.fromLTRB(20, 0, 20, 112),
       ),
     );
   }

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../shared/models/focus_session.dart';
+import '../../../shared/models/plan_focus_link.dart';
+import '../r2/focus_activity_ledger.dart';
 import 'pomodoro_phase.dart';
 import 'timer_mode.dart';
 
@@ -21,6 +23,8 @@ class TimerSessionResult {
     this.targetSeconds = 0,
     this.reason = FocusEndReason.targetReached,
     this.groupId,
+    this.planLink,
+    this.focusIntervals,
   });
 
   final TimerMode mode;
@@ -48,6 +52,8 @@ class TimerSessionResult {
 
   /// 所属计时集 id（不是从计时集启动时为 null）
   final String? groupId;
+  final PlanFocusLink? planLink;
+  final List<FocusActivityInterval>? focusIntervals;
 
   /// 换算成分钟，不足 1 分钟按 1 分钟计（用于统计累加）
   int get minutes {

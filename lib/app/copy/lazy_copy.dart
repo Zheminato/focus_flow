@@ -471,6 +471,7 @@ class LazyCopy extends AppCopy {
       Quadrant.importantNotUrgent => '下次一定',
       Quadrant.urgentNotImportant => '别人让我干的',
       Quadrant.notUrgentNotImportant => '摸鱼区',
+      Quadrant.unclassified => quadrant.label,
     };
   }
 
@@ -1191,8 +1192,6 @@ class LazyCopy extends AppCopy {
 
   @override
   String get plansCalendarExpand => '摊开整月';
-  @override
-  String get plansOpenCalendar => '看月历';
 
   @override
   String get plansCalendarCollapse => '收起来';
@@ -1205,47 +1204,6 @@ class LazyCopy extends AppCopy {
 
   @override
   String get plansCalendarToday => '今天';
-
-  // ---- V1.1.0：计划日历（只覆盖用户真会读到的几句）----
-
-  @override
-  String plansMoreCount(int count) => '还有 $count 件';
-
-  @override
-  String get plansUnscheduledTitle => '还没排的';
-
-  @override
-  String get plansUnscheduledEmpty => '没有等着排的事。';
-
-  @override
-  String get plansUnscheduledHint => '拖到日历上就算排好了';
-
-  @override
-  String get plansScheduledToast => '排上了';
-
-  @override
-  String plansMovedToast(String day) => '挪到 $day 了';
-
-  @override
-  String get plansArchivedToast => '收进归档了';
-
-  @override
-  String get plansRestoredToast => '又回来了';
-
-  @override
-  String get plansArchivedTitle => '收起来的计划';
-
-  @override
-  String get recurringScopeTitle => '这事是重复的';
-
-  @override
-  String get recurringScopeMessage => '只改这一天，还是以后每次都这样？只改这次的话，别的日子不受影响。';
-
-  @override
-  String get planSheetRepeatNone => '不重复';
-
-  @override
-  String get planSheetRemindNone => '不提醒';
 
   // ---------------------------------------------------------------------------
   // V1.0.0：通知栏计时与桌面小组件
@@ -1287,29 +1245,6 @@ class LazyCopy extends AppCopy {
 
   @override
   String notifRemaining(String time) => '还剩 $time';
-
-  // ---- 计时结束 / 计划提醒（V1.1.0）----
-
-  @override
-  String get notifCountdownTitleFallback => '倒计时';
-
-  @override
-  String get notifPomodoroTitleFallback => '番茄钟';
-
-  @override
-  String get notifCountdownFinished => '时间到了，收工';
-
-  @override
-  String get notifWorkPhaseFinished => '这一轮熬完了，起来动动';
-
-  @override
-  String get notifBreakFinished => '歇够了，接着来';
-
-  @override
-  String planReminderLead(String minutes) => '$minutes 分钟后要开始';
-
-  @override
-  String get planReminderDue => '到点了，该干这个了';
 
   @override
   String get widgetTodayLabel => '今天专注了';
@@ -1449,8 +1384,6 @@ class LazyCopy extends AppCopy {
   @override String get firstSyncRemoteBody => '可以合并过来，也可以先传本机数据。没让你确认之前，哪一端都不会被覆盖。';
   @override String get firstSyncMerge => '合并远端数据';
   @override String get firstSyncUploadFirst => '先传本机数据';
-  @override String get syncFirstSyncHint =>
-      '云端已经有别的设备的备份了，去 设置 → WebDAV 同步 里选一下合并方式';
   @override String syncSummary(int added, int updated, int deleted, int conflicts) => '新增 $added，更新 $updated，删除 $deleted，冲突 $conflicts';
   @override String get conflictsTitle => '同步冲突';
   @override String get conflictEmpty => '没有待处理冲突';

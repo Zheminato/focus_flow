@@ -30,8 +30,6 @@ class _RecordingChannel extends TimerSurfaceChannel {
   void listen({
     required void Function(String action) onAction,
     void Function(bool granted)? onPermissionResult,
-    void Function(Map<String, Object?> data)? onTimerEnded,
-    void Function(Map<String, Object?> data)? onPlanReminder,
   }) {}
 
   @override

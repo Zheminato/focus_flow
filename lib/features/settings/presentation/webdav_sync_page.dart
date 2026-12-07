@@ -21,7 +21,6 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/round_back_button.dart';
-import '../../sync/application/sync_shortcut.dart';
 import 'sync_conflicts_page.dart';
 import 'webdav_help_sheet.dart';
 
@@ -133,7 +132,8 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
     setState(() => _busy = true);
     final WebDavConfig config = _editedConfig();
     final bool passwordSaved =
-        _password.text.isEmpty || await _configStore.savePassword(_password.text);
+        _password.text.isEmpty ||
+        await _configStore.savePassword(_password.text);
     if (!passwordSaved) {
       if (mounted) {
         setState(() => _busy = false);
@@ -148,13 +148,6 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
     }
     _passwordSaved = _passwordSaved || _password.text.isNotEmpty;
     setState(() => _config = config);
-    // 各页面的同步按钮读的是同一份「配没配过」，保存后立刻让它重新读一次。
-    // 不主动刷的话，用户刚配好 WebDAV、退回主页面却看不到同步入口，
-    // 只有杀掉应用重开才出现——那看起来就像功能坏了。
-    await SyncScope.maybeOf(context)?.load();
-    if (!mounted) {
-      return;
-    }
     try {
       if (test) {
         await _service.testConnection();
@@ -328,7 +321,9 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
     try {
       await _service.uploadRemoteBackup(
         preferences: _syncAppearance
-            ? await AppearanceBackup.capture()
+            ? await AppearanceBackup.captureManualBackup(
+                liveFocusGoalMinutes: AppScope.of(context).focusGoalMinutes,
+              )
             : const <String, Object?>{},
       );
       if (!mounted) {
@@ -371,11 +366,16 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
     final AppState state = AppScope.of(context);
     final CopyController copyController = CopyScope.controllerOf(context);
     final ThemeController themeController = ThemeScope.of(context);
+    var committed = false;
     setState(() => _busy = true);
     try {
-      final BackupDocument document = await _service.downloadRemoteBackup(entry);
+      final BackupDocument document = await _service.downloadRemoteBackup(
+        entry,
+      );
       await state.importBackup(document);
-      await AppearanceBackup.apply(document.preferences);
+      committed = true;
+      await AppearanceBackup.finishRestore(document.preferences);
+      await state.loadFocusGoal();
       await copyController.load();
       await themeController.load();
       if (!mounted) {
@@ -388,7 +388,12 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
         return;
       }
       setState(() => _busy = false);
-      showAppToast(context, _errorText(error));
+      showAppToast(
+        context,
+        committed || error is BackupRestoreCommittedException
+            ? copy.backupCommittedRefreshFailed
+            : _errorText(error),
+      );
     }
   }
 
@@ -472,8 +477,6 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
       _syncAppearance = cleared.syncAppearance;
       _busy = false;
     });
-    // 同上：配置被清掉后，各页面的同步入口要立刻收掉
-    await SyncScope.maybeOf(context)?.load();
   }
 
   @override
@@ -495,7 +498,10 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
     return Scaffold(
       body: AppPage(
         children: <Widget>[
-          const Align(alignment: Alignment.centerLeft, child: RoundBackButton()),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: RoundBackButton(),
+          ),
           const SizedBox(height: 16),
           PageHeader(
             title: copy.syncConfigTitle,
@@ -578,7 +584,10 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
                 ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(999),
@@ -603,7 +612,9 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
               _serverSummary(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: textTheme.bodySmall?.copyWith(color: palette.textSecondary),
+              style: textTheme.bodySmall?.copyWith(
+                color: palette.textSecondary,
+              ),
             ),
             const SizedBox(height: 4),
           ],
@@ -880,7 +891,10 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
           Row(
             children: <Widget>[
               Expanded(
-                child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
               ?trailing,
             ],
@@ -957,7 +971,11 @@ class _RemoteTile extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          Icon(Icons.description_outlined, size: 17, color: palette.textTertiary),
+          Icon(
+            Icons.description_outlined,
+            size: 17,
+            color: palette.textTertiary,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -975,7 +993,9 @@ class _RemoteTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  time.isEmpty ? '$size · ${copy.remoteDevice}' : '$size · $time',
+                  time.isEmpty
+                      ? '$size · ${copy.remoteDevice}'
+                      : '$size · $time',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

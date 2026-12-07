@@ -1,3 +1,7 @@
+import '../../features/plans/r2/recurrence/recurrence_engine.dart';
+import '../../features/plans/r2/recurrence/series_revisions.dart';
+import '../../features/plans/r2/recurrence/completion_recurrence.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,32 +15,29 @@ import '../../data/repositories/in_memory_task_repository.dart';
 import '../../data/repositories/in_memory_timer_group_repository.dart';
 import '../../data/repositories/note_repository.dart';
 import '../../data/repositories/plan_repository.dart';
-import '../../data/repositories/plan_series_repository.dart';
-import '../../data/repositories/tag_repository.dart';
+import '../../data/repositories/sqlite_plan_repository.dart';
+import '../../data/repositories/sqlite_note_repository.dart';
+import '../../data/r2/inbox_promotion.dart';
+import '../../features/reminders/r2/notice_projection.dart';
 import '../../data/repositories/task_repository.dart';
 import '../../data/repositories/timer_group_repository.dart';
-import '../../data/repositories/timer_template_repository.dart';
 import '../../data/sync/sync_snapshot.dart';
 import '../../data/sync/sync_store.dart';
-import '../../features/notifications/plan_reminder_scheduler.dart';
-import '../../features/plans/application/plan_query.dart';
-import '../../features/plans/application/recurrence_service.dart';
 import '../../features/statistics/domain/focus_stats.dart';
-import '../../features/tasks/application/task_query.dart';
 import '../../features/timer/domain/timer_mode.dart';
 import '../../shared/models/focus_session.dart';
 import '../../shared/models/inbox_note.dart';
 import '../../shared/models/plan_entry.dart';
-import '../../shared/models/plan_series.dart';
+import '../../shared/models/plan_reminder.dart';
 import '../../shared/models/quadrant.dart';
-import '../../shared/models/recurrence_rule.dart';
 import '../../shared/models/sample_content.dart';
-import '../../shared/models/tag.dart';
 import '../../shared/models/task_item.dart';
 import '../../shared/models/task_timer_config.dart';
 import '../../shared/models/timer_group.dart';
-import '../../shared/models/timer_template.dart';
 import '../../shared/utils/random_id.dart';
+
+
+enum OlderPlanBatchAction { complete, abandon, skip }
 
 /// 应用的轻量状态中心。
 ///
@@ -55,12 +56,7 @@ class AppState extends ChangeNotifier {
     this._planRepository,
     this._groupRepository,
     this._sessionRepository,
-    this._tagRepository,
-    this._templateRepository,
-    this._seriesRepository,
-  ) {
-    _recurrence = RecurrenceService(_planRepository, _seriesRepository);
-  }
+  );
 
   /// 构造一份用于 UI 演示的模拟数据（内存仓储 + 演示数据）。
   ///
@@ -80,31 +76,6 @@ class AppState extends ChangeNotifier {
         ),
       ),
       InMemoryFocusSessionRepository(_seedSessions(today)),
-      InMemoryTagRepository(<Tag>[
-        Tag(
-          id: 'tag_work',
-          name: '工作',
-          color: Tag.defaultColors[0],
-          createdAt: today,
-          sortOrder: 0,
-        ),
-        Tag(
-          id: 'tag_study',
-          name: '学习',
-          color: Tag.defaultColors[1],
-          createdAt: today,
-          sortOrder: 1,
-        ),
-        Tag(
-          id: 'tag_read',
-          name: '阅读',
-          color: Tag.defaultColors[2],
-          createdAt: today,
-          sortOrder: 2,
-        ),
-      ]),
-      InMemoryTimerTemplateRepository(),
-      InMemoryPlanSeriesRepository(),
     );
   }
 
@@ -115,9 +86,6 @@ class AppState extends ChangeNotifier {
     PlanRepository? planRepository,
     TimerGroupRepository? timerGroupRepository,
     FocusSessionRepository? sessionRepository,
-    TagRepository? tagRepository,
-    TimerTemplateRepository? templateRepository,
-    PlanSeriesRepository? seriesRepository,
     List<FocusSession> sessions = const <FocusSession>[],
     DateTime? now,
   }) {
@@ -129,9 +97,6 @@ class AppState extends ChangeNotifier {
       planRepository ?? InMemoryPlanRepository(),
       timerGroupRepository ?? InMemoryTimerGroupRepository(),
       sessionRepository ?? InMemoryFocusSessionRepository(sessions),
-      tagRepository ?? InMemoryTagRepository(),
-      templateRepository ?? InMemoryTimerTemplateRepository(),
-      seriesRepository ?? InMemoryPlanSeriesRepository(),
     );
   }
 
@@ -162,14 +127,6 @@ class AppState extends ChangeNotifier {
   final PlanRepository _planRepository;
   final TimerGroupRepository _groupRepository;
   final FocusSessionRepository _sessionRepository;
-  final TagRepository _tagRepository;
-  final TimerTemplateRepository _templateRepository;
-  final PlanSeriesRepository _seriesRepository;
-
-  /// 重复计划实例的生成 / 维护
-  late final RecurrenceService _recurrence;
-
-  RecurrenceService get recurrence => _recurrence;
 
   /// 统计结果缓存：数据没变时不重复聚合
   FocusStats? _statsCache;
@@ -187,6 +144,7 @@ class AppState extends ChangeNotifier {
   }
 
   bool get canSync => _syncStore != null;
+  int get syncWireVersion => _syncStore?.wireVersion ?? 1;
 
   Future<SyncSnapshot> buildSyncSnapshot({
     required String deviceId,
@@ -221,6 +179,8 @@ class AppState extends ChangeNotifier {
   }
 
   /// 挂上数据管理服务（`main()` 装配完 SQLite 仓储后调用）
+  bool get r2BackupAvailable => _backupService?.r2 == true;
+
   void attachBackupService(BackupService service) {
     _backupService = service;
   }
@@ -383,122 +343,6 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       // 写失败最坏是下次启动回到旧目标
     }
-  }
-
-  // ---------------------------------------------------------------------------
-  // 计划提醒设置
-  // ---------------------------------------------------------------------------
-
-  /// 计划提醒总开关在本地偏好里的 key
-  static const String planRemindersPrefsKey =
-      'focus_flow.plan_reminders_enabled';
-
-  /// 新建计划时默认提前多少分钟提醒
-  static const String reminderLeadPrefsKey = 'focus_flow.reminder_lead_minutes';
-
-  /// 提前提醒的可选项（分钟）。自定义走输入框，不受这个列表限制。
-  static const List<int> reminderLeadOptions = <int>[0, 5, 10, 15, 30, 60];
-
-  bool _planRemindersEnabled = true;
-  int _reminderLeadMinutes = 10;
-
-  /// 计划提醒总开关。关掉之后所有计划提醒都会被撤销。
-  bool get planRemindersEnabled => _planRemindersEnabled;
-
-  /// 新建计划时默认的提前提醒分钟数
-  int get reminderLeadMinutes => _reminderLeadMinutes;
-
-  PlanReminderScheduler? _reminderScheduler;
-  bool _reminderRefreshQueued = false;
-
-  /// 挂上提醒排程器（只有真机运行才需要；测试里为空）
-  void attachReminderScheduler(PlanReminderScheduler scheduler) {
-    _reminderScheduler = scheduler;
-    refreshPlanReminders(immediate: true);
-  }
-
-  Future<void> loadReminderSettings() async {
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final bool? enabled = prefs.getBool(planRemindersPrefsKey);
-      if (enabled != null) {
-        _planRemindersEnabled = enabled;
-      }
-      final int? lead = prefs.getInt(reminderLeadPrefsKey);
-      if (lead != null && lead >= 0 && lead <= PlanEntry.maxRemindMinutes) {
-        _reminderLeadMinutes = lead;
-      }
-      notifyListeners();
-    } catch (_) {
-      // 读不到就用默认值
-    }
-  }
-
-  void setPlanRemindersEnabled(bool enabled) {
-    if (_planRemindersEnabled == enabled) {
-      return;
-    }
-    _planRemindersEnabled = enabled;
-    notifyListeners();
-    _persistReminderSettings();
-    refreshPlanReminders(immediate: true);
-  }
-
-  void setReminderLeadMinutes(int minutes) {
-    final int value = minutes < 0
-        ? 0
-        : (minutes > PlanEntry.maxRemindMinutes
-              ? PlanEntry.maxRemindMinutes
-              : minutes);
-    if (value == _reminderLeadMinutes) {
-      return;
-    }
-    _reminderLeadMinutes = value;
-    notifyListeners();
-    _persistReminderSettings();
-  }
-
-  void _persistReminderSettings() {
-    _reminderSettingsChain = _reminderSettingsChain.then((_) async {
-      try {
-        final SharedPreferences prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(planRemindersPrefsKey, _planRemindersEnabled);
-        await prefs.setInt(reminderLeadPrefsKey, _reminderLeadMinutes);
-      } catch (_) {
-        // 忽略
-      }
-    });
-  }
-
-  Future<void> _reminderSettingsChain = Future<void>.value();
-
-  /// 重排全部计划提醒。
-  ///
-  /// 合并 400ms 内的连续变更：一次编辑可能连触几次「计划变了」，
-  /// 每变一次就全量重排一遍系统闹钟太浪费，也没必要。
-  void refreshPlanReminders({bool immediate = false}) {
-    final PlanReminderScheduler? scheduler = _reminderScheduler;
-    if (scheduler == null) {
-      return;
-    }
-    if (immediate) {
-      scheduler.reschedule(
-        _planRepository.readAll(),
-        enabled: _planRemindersEnabled,
-      );
-      return;
-    }
-    if (_reminderRefreshQueued) {
-      return;
-    }
-    _reminderRefreshQueued = true;
-    Future<void>.delayed(const Duration(milliseconds: 400), () {
-      _reminderRefreshQueued = false;
-      scheduler.reschedule(
-        _planRepository.readAll(),
-        enabled: _planRemindersEnabled,
-      );
-    });
   }
 
   /// 统计取数入口：页面只跟这个对象打交道
@@ -813,814 +657,1632 @@ class AppState extends ChangeNotifier {
   // 计划数据（「哪天几点做什么」，四象限与首页都读这份）
   // ---------------------------------------------------------------------------
 
-  /// 按 id 取一条计划（不存在返回 null）
-  PlanEntry? planById(String id) => _planRepository.findById(id);
+  DateTime _localDay(DateTime date) => DateUtils.dateOnly(date.toLocal());
 
-  /// 某个重复系列的全部实例（含归档与已完成的）
-  List<PlanEntry> plansBySeries(String seriesId) =>
-      List<PlanEntry>.unmodifiable(_planRepository.bySeries(seriesId));
-
-  /// 指定日期的计划，按时间升序。
-  ///
-  /// 只算「已安排、未归档」的：未安排任务没有日期，归档任务不回到日历。
-  List<PlanEntry> plansOn(DateTime day) {    final List<PlanEntry> result =
-        _planRepository
-            .readAll()
-            .where(
-              (PlanEntry plan) =>
-                  plan.scheduled &&
-                  !plan.archived &&
-                  DateUtils.isSameDay(plan.at, day),
-            )
-            .toList()
-          ..sort(_byPlanTime);
-    return List<PlanEntry>.unmodifiable(result);
+  DateTime _withDay(DateTime time, DateTime day) {
+    final clock = time.toLocal();
+    return DateTime(
+      day.year,
+      day.month,
+      day.day,
+      clock.hour,
+      clock.minute,
+      clock.second,
+      clock.millisecond,
+      clock.microsecond,
+    );
   }
 
-  /// 一段时间内的计划（含两端），日历月 / 周视图按这个取数。
-  ///
-  /// 先按日期窗口筛，再按时间排序：不依赖仓储的顺序，也不做任何分页，
-  /// 日历一个月最多几百条，一次性取完比多次查询更简单可靠。
-  List<PlanEntry> plansBetween(DateTime from, DateTime to) {
-    final DateTime start = DateUtils.dateOnly(from);
-    final DateTime end = DateUtils.dateOnly(to).add(const Duration(days: 1));
-    final List<PlanEntry> result =
-        _planRepository
-            .readAll()
-            .where(
-              (PlanEntry plan) =>
-                  plan.scheduled &&
-                  !plan.archived &&
-                  !plan.at.isBefore(start) &&
-                  plan.at.isBefore(end),
-            )
-            .toList()
-          ..sort(_byPlanTime);
-    return List<PlanEntry>.unmodifiable(result);
-  }
+  DateTime _nextDay(DateTime day) => DateTime(day.year, day.month, day.day + 1);
 
-  /// 未安排任务：有内容但没有落到具体日期
-  List<PlanEntry> get unscheduledPlans {
-    final List<PlanEntry> result =
-        _planRepository
-            .readAll()
-            .where((PlanEntry plan) => !plan.scheduled && !plan.archived)
-            .toList()
-          ..sort(
-            (PlanEntry a, PlanEntry b) => b.createdAt.compareTo(a.createdAt),
-          );
-    return List<PlanEntry>.unmodifiable(result);
-  }
-
-  /// 已归档的计划
-  List<PlanEntry> get archivedPlans {
-    final List<PlanEntry> result =
-        _planRepository
-            .readAll()
-            .where((PlanEntry plan) => plan.archived)
-            .toList()
-          ..sort((PlanEntry a, PlanEntry b) => b.at.compareTo(a.at));
-    return List<PlanEntry>.unmodifiable(result);
-  }
-
-  static int _byPlanTime(PlanEntry a, PlanEntry b) {
-    final int byTime = a.at.compareTo(b.at);
-    if (byTime != 0) {
-      return byTime;
+  PlanEntry _occurrence(PlanEntry root, DateTime day, {int? ordinal}) {
+    final series = ordinal == null ? _versionOn(root, day) : root;
+    final baseDeadline = series.deadline?.toLocal();
+    var deadline = baseDeadline;
+    if (baseDeadline != null &&
+        (series.recurrenceSpec != null ||
+            series.reminderRules.any(
+              (rule) => rule.basis == PlanReminderBasis.deadline,
+            ))) {
+      // Compute a civil-date offset, not a 24-hour duration across DST.
+      final delta = RecurrenceEngine.civil(baseDeadline)
+          .difference(RecurrenceEngine.civil(series.at))
+          .inDays;
+      deadline = _withDay(
+        baseDeadline,
+        DateTime(day.year, day.month, day.day + delta),
+      );
     }
-    // 同一时刻按全天优先，再按创建时间，保证顺序稳定
-    if (a.allDay != b.allDay) {
-      return a.allDay ? -1 : 1;
-    }
-    return a.createdAt.compareTo(b.createdAt);
+    return series.copyWith(
+      deadline: deadline,
+      id: ordinal == null
+          ? PlanEntry.occurrenceId(series.id, day)
+          : PlanEntry.chainOccurrenceId(series.id, ordinal),
+      chainOrdinal: ordinal,
+      status: PlanStatus.pending,
+      at: _withDay(series.at, day),
+      seriesId: series.id,
+      occurrenceDay: day,
+      recurrenceSpec: null,
+      seriesRevisions: null,
+      seriesStopsOn: null,
+      seriesArchived: false,
+      reminderRules: (ordinal != null ? ordinal != 1 : day != series.day)
+          ? [
+              for (final rule in series.reminderRules)
+                if (rule.basis != PlanReminderBasis.absolute) rule,
+            ]
+          : null,
+    );
   }
 
-  /// 今天的计划
-  List<PlanEntry> get todayPlans => plansOn(today);
+  bool _isSeries(PlanEntry plan) =>
+      plan.schedule == PlanSchedule.daily && !plan.isOccurrence;
 
-  int get todayPlanCount => todayPlans.length;
-
-  int get doneTodayPlanCount =>
-      todayPlans.where((PlanEntry plan) => plan.isDone).length;
-
-  /// 今天已完成的比例（0~1），首页与完成卡片都读这个
-  double get todayPlanProgress {
-    final int total = todayPlanCount;
-    if (total == 0) {
-      return 0;
-    }
-    return doneTodayPlanCount / total;
-  }
-
-  /// 某个象限的计划（全部日期，按时间升序）
-  List<PlanEntry> plansInQuadrant(Quadrant quadrant) {
-    final List<PlanEntry> result =
-        _planRepository
-            .readAll()
-            .where((PlanEntry plan) => plan.quadrant == quadrant)
-            .toList()
-          ..sort((PlanEntry a, PlanEntry b) => a.at.compareTo(b.at));
-    return List<PlanEntry>.unmodifiable(result);
-  }
-
-  /// 指定日期是否有计划（日期条上用来打点）
-  bool hasPlansOn(DateTime day) => _planRepository.readAll().any(
-    (PlanEntry plan) =>
-        plan.scheduled && !plan.archived && DateUtils.isSameDay(plan.at, day),
-  );
-
-  /// 参与统计的计划数（已安排、未归档）
-  int get planCount => _planRepository
-      .readAll()
-      .where((PlanEntry p) => p.scheduled && !p.archived)
-      .length;
-
-  int get donePlanCount => _planRepository
-      .readAll()
-      .where((PlanEntry p) => p.scheduled && !p.archived && p.isDone)
-      .length;
-
-  /// 已完成的计划占全部计划的比例（0~1）
-  double get planProgress {
-    final int total = planCount;
-    if (total == 0) {
-      return 0;
-    }
-    return donePlanCount / total;
-  }
-
-  /// 切换计划完成状态，返回切换后的状态；找不到时返回 null
-  bool? togglePlan(String id) {
-    final PlanEntry? plan = _planRepository.findById(id);
-    if (plan == null) {
+  RecurrenceRule? _fixedRule(PlanEntry template) {
+    final raw = template.recurrenceSpec;
+    if (raw == null)
+      return RecurrenceRule(frequency: RecurrenceFrequency.daily);
+    try {
+      final rule = RecurrenceRule.decode(raw);
+      return rule.frequency != RecurrenceFrequency.afterCompletion &&
+              RecurrenceEngine.validate(rule, template.at) == null
+          ? rule
+          : null;
+    } catch (_) {
+      // Unsupported persisted rules never silently expand as legacy daily.
       return null;
     }
-    final bool nowDone = !plan.isDone;
-    _planRepository.update(
-      plan.copyWith(
-        isDone: nowDone,
-        // 勾掉一条计划算「真正用到」：按最近使用排序时它会浮上来
-        lastUsedAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ),
-    );
-    notifyListeners();
-    return nowDone;
   }
 
-  /// 新增一条计划
+  PlanEntry _versionOn(PlanEntry root, DateTime day) {
+    if (root.seriesRevisions == null) return root;
+    final key = _localDay(day);
+    for (final window in SeriesRevisions.windows(root)) {
+      if ((window.from == null || !key.isBefore(window.from!)) &&
+          (window.until == null || key.isBefore(window.until!))) {
+        return window.template;
+      }
+    }
+    return root;
+  }
+
+  /// Presentation uses the same version as date, rule and reminder projection.
+  PlanEntry? planRuleTemplate(PlanEntry plan) {
+    if (!plan.isOccurrence) return plan;
+    final root = planSeriesById(plan.id);
+    if (root == null) return null;
+    if (plan.chainOrdinal case final ordinal?) {
+      return ChainRevisions.atOrdinal(root, ordinal);
+    }
+    return _versionOn(root, plan.occurrenceDay!);
+  }
+
+  Iterable<RecurrenceOccurrence> _windowBetween(
+    SeriesWindow window,
+    DateTime start,
+    DateTime end,
+  ) sync* {
+    final lower = window.from != null && start.isBefore(window.from!)
+        ? window.from!
+        : start;
+    final upper = window.until != null && end.isAfter(window.until!)
+        ? window.until!
+        : end;
+    final rule = _fixedRule(window.template);
+    if (rule != null && upper.isAfter(lower)) {
+      yield* RecurrenceEngine.between(
+        rule,
+        window.template.at,
+        start: lower,
+        end: upper,
+      );
+    }
+  }
+
+  Iterable<RecurrenceOccurrence> _fixedBetween(
+    PlanEntry template,
+    DateTime start,
+    DateTime end,
+  ) sync* {
+    if (template.seriesArchived || _fixedRule(template) == null) return;
+    final cutoff = template.seriesStopsOn;
+    final upper = cutoff != null && cutoff.isBefore(end) ? cutoff : end;
+    for (final window in SeriesRevisions.windows(template)) {
+      yield* _windowBetween(window, start, upper);
+    }
+  }
+
+  List<PlanEntry> _sortPlans(Iterable<PlanEntry> plans) {
+    final result = plans.toList()
+      ..sort((a, b) {
+        final byTime = a.at.compareTo(b.at);
+        return byTime == 0 ? a.id.compareTo(b.id) : byTime;
+      });
+    return List<PlanEntry>.unmodifiable(result);
+  }
+
+  /// Scheduled plans in [start, end), including daily occurrences. Templates
+  /// are never inserted just to display a calendar. Only manual exceptions
+  /// are stored as rows, independently of other days.
+  List<PlanEntry> plansBetween(DateTime start, DateTime end) {
+    if (!end.isAfter(start)) return const <PlanEntry>[];
+    final stored = _planRepository.readAll();
+    final templates = <String, PlanEntry>{
+      for (final plan in stored)
+        if (_isSeries(plan)) plan.id: plan,
+    };
+    final exceptions = <String, PlanEntry>{
+      for (final plan in stored)
+        if (plan.isOccurrence) plan.id: plan,
+    };
+    bool within(PlanEntry plan) =>
+        !plan.at.isBefore(start) && plan.at.isBefore(end);
+    final result = <PlanEntry>[
+      for (final plan in stored)
+        if (!_isSeries(plan) &&
+            !plan.isExcluded &&
+            (!plan.isOccurrence || templates.containsKey(plan.seriesId)) &&
+            within(plan))
+          plan,
+    ];
+    final lower = _localDay(start);
+    final upper = _localDay(end);
+    for (final template in templates.values) {
+      for (final candidate in _fixedBetween(template, lower, _nextDay(upper))) {
+        final day = candidate.originalDay;
+        final id = PlanEntry.occurrenceId(template.id, day);
+        if (!exceptions.containsKey(id)) {
+          final occurrence = _occurrence(template, day);
+          if (within(occurrence)) result.add(occurrence);
+        }
+      }
+    }
+    return _sortPlans(result);
+  }
+
+  Iterable<R2Notice> planNoticesDueBetween(DateTime start, DateTime end) sync* {
+    final stored = _planRepository.readAll();
+    final templates = {
+      for (final plan in stored)
+        if (_isSeries(plan)) plan.id: plan,
+    };
+    final recorded = {
+      for (final plan in stored)
+        if (plan.isOccurrence) plan.id,
+    };
+    for (final plan in stored) {
+      if (_isSeries(plan)) {
+        if (plan.seriesArchived || _fixedRule(plan) == null) continue;
+        final candidateDays = <DateTime>{};
+        for (final window in SeriesRevisions.windows(plan)) {
+          final version = window.template;
+          for (final rule in version.effectiveReminderRules) {
+          if (!rule.isValid) continue;
+          if (rule.basis == PlanReminderBasis.absolute) {
+            final at = rule.at!;
+            if (!at.isBefore(start) && at.isBefore(end)) {
+              candidateDays.addAll(
+                _windowBetween(
+                  window,
+                  version.day,
+                  _nextDay(version.day),
+                ).map((item) => item.originalDay),
+              );
+            }
+            continue;
+          }
+          final offset = Duration(minutes: rule.minutes!);
+          var lower = _localDay(start.add(offset));
+          var upper = _nextDay(_localDay(end.add(offset)));
+          if (rule.basis == PlanReminderBasis.deadline) {
+            final deadline = version.deadline;
+            if (deadline == null) continue;
+            final days = RecurrenceEngine.civil(deadline)
+                .difference(RecurrenceEngine.civil(version.at))
+                .inDays;
+            lower = DateTime(lower.year, lower.month, lower.day - days);
+            upper = DateTime(upper.year, upper.month, upper.day - days);
+          }
+          candidateDays.addAll(
+            _windowBetween(window, lower, upper).map((item) => item.originalDay),
+          );
+        }
+        }
+        for (final day in candidateDays) {
+          if ((plan.seriesStopsOn != null && !day.isBefore(plan.seriesStopsOn!)) ||
+              recorded.contains(PlanEntry.occurrenceId(plan.id, day))) continue;
+          yield* r2PlanNotices(_occurrence(plan, day), start: start, end: end);
+        }
+      } else if (!plan.isOccurrence || templates.containsKey(plan.seriesId)) {
+        final template = templates[plan.seriesId];
+        final cutoff = template?.seriesStopsOn;
+        if (template?.seriesArchived == true ||
+            (cutoff != null && !plan.occurrenceDay!.isBefore(cutoff))) continue;
+        yield* r2PlanNotices(plan, start: start, end: end);
+      }
+    }
+  }
+
+  List<PlanEntry> plansOn(DateTime day) {
+    final date = _localDay(day);
+    return plansBetween(date, _nextDay(date));
+  }
+
+  List<PlanEntry> get todayPlans => plansOn(today);
+
+  /// Materialized records only; search must not generate years of instances.
+  List<PlanEntry> get searchablePlanRecords => List.unmodifiable(
+    _planRepository.readAll().where((plan) => !plan.isExcluded && !plan.seriesArchived),
+  );
+
+  /// Pending dated work and hard deadlines due by the requested local day.
+  /// Historical untouched recurring work contributes at most one previous
+  /// occurrence per series; explicitly recorded work keeps its own identity.
+  List<PlanEntry> pendingPlannerItems(DateTime date) {
+    final day = _localDay(date);
+    final end = _nextDay(day);
+    final stored = _planRepository.readAll();
+    final templates = <String, PlanEntry>{
+      for (final plan in stored)
+        if (_isSeries(plan)) plan.id: plan,
+    };
+    final recordedIds = {for (final plan in stored) plan.id};
+    final result = <String, PlanEntry>{
+      for (final plan in plansOn(day))
+        if (plan.status == PlanStatus.pending) plan.id: plan,
+    };
+    for (final plan in stored) {
+      if (!_isSeries(plan) &&
+          plan.status == PlanStatus.pending &&
+          !plan.isExcluded &&
+          (!plan.isOccurrence || templates.containsKey(plan.seriesId)) &&
+          (plan.at.isBefore(end) ||
+              (plan.effectiveDeadline?.isBefore(end) ?? false))) {
+        result[plan.id] = plan;
+      }
+    }
+    for (final template in templates.values) {
+      final anchor = template.day;
+      if (template.recurrenceSpec != null || template.seriesRevisions != null ||
+          template.seriesStopsOn != null || template.seriesArchived) {
+        DateTime? latest;
+        for (final candidate in _fixedBetween(template, anchor, day)) {
+          if (!recordedIds.contains(
+            PlanEntry.occurrenceId(template.id, candidate.originalDay),
+          )) {
+            latest = candidate.originalDay;
+          }
+        }
+        if (latest != null) {
+          final id = PlanEntry.occurrenceId(template.id, latest);
+          result[id] = _occurrence(template, latest);
+        }
+        continue;
+      }
+      var previous = DateTime(day.year, day.month, day.day - 1);
+      while (!previous.isBefore(anchor)) {
+        final id = PlanEntry.occurrenceId(template.id, previous);
+        if (!recordedIds.contains(id)) {
+          result[id] = _occurrence(template, previous);
+          break;
+        }
+        previous = DateTime(previous.year, previous.month, previous.day - 1);
+      }
+    }
+    return _sortPlans(result.values);
+  }
+
+  List<PlanEntry> get overduePendingPlans =>
+      overduePlannerItems(DateTime.now());
+
+  List<PlanEntry> overduePlannerItems(DateTime now) {
+    final day = _localDay(now);
+    return _sortPlans(
+      pendingPlannerItems(day).where((plan) => plan.isOverdueAt(now)),
+    );
+  }
+
+  int get todayPlanCount =>
+      todayPlans.where((plan) => plan.status != PlanStatus.abandoned).length;
+
+  int get doneTodayPlanCount => todayPlans.where((plan) => plan.isDone).length;
+
+  double get todayPlanProgress {
+    final total = todayPlanCount;
+    return total == 0 ? 0 : doneTodayPlanCount / total;
+  }
+
+  /// Historical one-offs and recorded recurrence instances plus the current
+  /// natural occurrence (where there is one), never an infinite projection.
+  List<PlanEntry> get _plannerRegister {
+    final stored = _planRepository.readAll();
+    final ids = {
+      for (final plan in stored)
+        if (_isSeries(plan)) plan.id,
+    };
+    final byId = <String, PlanEntry>{
+      for (final plan in stored)
+        if (!_isSeries(plan) &&
+            !plan.isExcluded &&
+            (!plan.isOccurrence || ids.contains(plan.seriesId)))
+          plan.id: plan,
+      for (final plan in todayPlans) plan.id: plan,
+    };
+    return byId.values.toList(growable: false);
+  }
+
+  List<PlanEntry> plansInQuadrant(Quadrant quadrant) => _sortPlans(
+    _plannerRegister.where(
+      (plan) =>
+          plan.quadrant == quadrant && plan.status != PlanStatus.abandoned,
+    ),
+  );
+
+  bool hasPlansOn(DateTime day) => plansOn(day).isNotEmpty;
+
+  int get planCount => _plannerRegister
+      .where((plan) => plan.status != PlanStatus.abandoned)
+      .length;
+
+  int get donePlanCount => _plannerRegister.where((plan) => plan.isDone).length;
+
+  double get planProgress {
+    final total = planCount;
+    return total == 0 ? 0 : donePlanCount / total;
+  }
+
+  PlanEntry? planById(String id) {
+    final existing = _planRepository.findById(id);
+    if (existing != null) {
+      if (existing.isExcluded || existing.seriesArchived ||
+          (existing.isOccurrence && planSeriesById(id) == null))
+        return null;
+      return existing;
+    }
+    final key = PlanEntry.parseOccurrenceId(id);
+    if (key == null) return null;
+    final series = planSeriesById(id);
+    if (series == null ||
+        !_fixedBetween(series, key.day, _nextDay(key.day)).iterator.moveNext())
+      return null;
+    return _occurrence(series, key.day);
+  }
+
+  PlanEntry? planSeriesById(String id) {
+    final seriesId =
+        PlanEntry.parseChainOccurrenceId(id)?.seriesId ??
+        PlanEntry.parseOccurrenceId(id)?.seriesId ??
+        id;
+    final series = _planRepository.findById(seriesId);
+    return series != null && _isSeries(series) ? series : null;
+  }
+
+  void _writePlan(PlanEntry plan) {
+    if (_planRepository.findById(plan.id) == null) {
+      _planRepository.insert(plan);
+    } else {
+      _planRepository.update(plan);
+    }
+  }
+
+  bool setPlanStatus(String id, PlanStatus status) {
+    final plan = planById(id);
+    if (plan == null || _isSeries(plan) || plan.chainOrdinal != null)
+      return false;
+    if (plan.status != status) {
+      _writePlan(plan.copyWith(status: status));
+      notifyListeners();
+    }
+    return true;
+  }
+
+
+  /// Freeze exactly the older pending entries represented by the Home group.
+  /// Completion-based chains need their step-by-step successor decisions.
+  bool canBatchOlderPlan(
+    PlanEntry plan,
+    OlderPlanBatchAction action, {
+    required DateTime now,
+    String? activePlanId,
+  }) =>
+      plan.id != activePlanId &&
+      plan.chainOrdinal == null &&
+      !_isSeries(plan) &&
+      !plan.isExcluded &&
+      plan.status == PlanStatus.pending &&
+      plan.day.isBefore(today) &&
+      !plan.isOverdueAt(now) &&
+      (action != OlderPlanBatchAction.skip || plan.isOccurrence);
+
+  bool _sameStoredPlan(PlanEntry left, PlanEntry right) {
+    final a = SqlitePlanRepository.toDatabaseRow(left);
+    final b = SqlitePlanRepository.toDatabaseRow(right);
+    return a.entries.every((entry) => b[entry.key] == entry.value);
+  }
+
+  Future<bool> commitOlderPlanBatch({
+    required List<PlanEntry> expected,
+    required OlderPlanBatchAction action,
+    required DateTime scopeDay,
+    required DateTime now,
+    String? activePlanId,
+  }) async {
+    final repository = _planRepository;
+    if (repository is! SqlitePlanRepository ||
+        expected.isEmpty ||
+        !DateUtils.isSameDay(today, scopeDay) ||
+        !DateUtils.isSameDay(today, now) ||
+        expected.map((plan) => plan.id).toSet().length != expected.length) {
+      return false;
+    }
+    final current = {
+      for (final plan in pendingPlannerItems(today)) plan.id: plan,
+    };
+    final roots = <String, PlanEntry>{};
+    final changes = <CommittedPlanTransition>[];
+    for (final preview in expected) {
+      final plan = current[preview.id];
+      if (plan == null ||
+          !_sameStoredPlan(plan, preview) ||
+          !canBatchOlderPlan(
+            plan,
+            action,
+            now: now,
+            activePlanId: activePlanId,
+          )) {
+        return false;
+      }
+      if (plan.isOccurrence) {
+        final root = planSeriesById(plan.id);
+        if (root == null) return false;
+        roots[root.id] = root;
+      }
+      changes.add(
+        CommittedPlanTransition(
+          id: plan.id,
+          before: repository.findById(plan.id),
+          after: switch (action) {
+            OlderPlanBatchAction.complete =>
+              plan.copyWith(status: PlanStatus.completed),
+            OlderPlanBatchAction.abandon =>
+              plan.copyWith(status: PlanStatus.abandoned),
+            OlderPlanBatchAction.skip => plan.copyWith(skipped: true),
+          },
+        ),
+      );
+    }
+
+    try {
+      final applied = await repository.commitTransitions([
+        for (final root in roots.values)
+          CommittedPlanTransition(id: root.id, before: root, after: root),
+        ...changes,
+      ]);
+      if (applied) notifyListeners();
+      return applied;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool completePlan(String id) => setPlanStatus(id, PlanStatus.completed);
+  bool abandonPlan(String id) => setPlanStatus(id, PlanStatus.abandoned);
+
+  bool? togglePlan(String id) {
+    final plan = planById(id);
+    if (plan == null) return null;
+    final next = plan.isDone ? PlanStatus.pending : PlanStatus.completed;
+    if (!setPlanStatus(id, next)) return null;
+    return next == PlanStatus.completed;
+  }
+
+  /// An idempotent exclusion, independent of the workflow status. Keeping the
+  /// original occurrence key prevents regeneration by calendar or reminder
+  /// projections after restart, without manufacturing abandoned history.
+  Future<bool> skipPlanOccurrence(String id) async {
+    final stored = _planRepository.findById(id);
+    if (stored?.skipped == true && stored?.suppressed == false) return true;
+    final occurrence = planById(id);
+    if (occurrence == null ||
+        !occurrence.isOccurrence ||
+        occurrence.status != PlanStatus.pending) {
+      return false;
+    }
+    if (occurrence.chainOrdinal != null) {
+      final result = await changeCompletionOccurrence(id, CompletionAction.skip);
+      return result == CompletionEffect.generate ||
+          result == CompletionEffect.end ||
+          _planRepository.findById(id)?.skipped == true;
+    }
+    final skipped = occurrence.copyWith(skipped: true);
+    final repository = _planRepository;
+    if (repository is SqlitePlanRepository) {
+      final series = planSeriesById(id);
+      if (series == null) return false;
+      final applied = await repository.commitTransitions([
+        CommittedPlanTransition(id: series.id, before: series, after: series),
+        CommittedPlanTransition(id: id, before: stored, after: skipped),
+      ]);
+      if (!applied) return repository.findById(id)?.skipped == true;
+    } else {
+      _writePlan(skipped);
+    }
+    notifyListeners();
+    return true;
+  }
+
+  /// Undo an exclusion only, not a delete, without creating a second active
+  /// completion chain when a successor already owns historical records.
+  Future<bool> restoreSkippedPlanOccurrence(String id) async {
+    final record = _planRepository.findById(id);
+    if (record == null || !record.skipped || record.suppressed) return false;
+    if (record.chainOrdinal != null) {
+      final result = await changeCompletionOccurrence(id, CompletionAction.restore);
+      return result == CompletionEffect.restore ||
+          result == CompletionEffect.restoreAndWithdraw;
+    }
+    final series = planSeriesById(id);
+    if (series == null) return false;
+    final restored = record.copyWith(skipped: false);
+    final repository = _planRepository;
+    if (repository is SqlitePlanRepository) {
+      final applied = await repository.commitTransitions([
+        CommittedPlanTransition(id: series.id, before: series, after: series),
+        CommittedPlanTransition(id: id, before: record, after: restored),
+      ]);
+      if (!applied) return false;
+    } else {
+      _writePlan(restored);
+    }
+    notifyListeners();
+    return true;
+  }
+
+  /// Other active occurrences of the same series on this local date.
+  List<PlanEntry> planRescheduleConflicts(String id, DateTime date) {
+    final plan = planById(id);
+    if (plan == null || !plan.isOccurrence) return const <PlanEntry>[];
+    return _sortPlans(
+      plansOn(date).where(
+        (candidate) =>
+            candidate.id != id &&
+            candidate.seriesId == plan.seriesId &&
+            candidate.status != PlanStatus.abandoned,
+      ),
+    );
+  }
+
+  /// Move only the working day, retaining time, deadline and original identity.
+  bool reschedulePlan(String id, DateTime date, {bool allowConflict = false}) {
+    final plan = planById(id);
+    if (plan == null || _isSeries(plan) || plan.status != PlanStatus.pending) {
+      return false;
+    }
+    final day = _localDay(date);
+    if (day == plan.day) return true;
+    if (!allowConflict && planRescheduleConflicts(id, day).isNotEmpty) {
+      throw StateError(
+        'Another occurrence of this series is on the target day.',
+      );
+    }
+    return updatePlan(id, at: _withDay(plan.at, day));
+  }
+
+  /// Commit only this scheduled plan and capture the exact stored state for undo.
+  /// For a formerly projected instance, undo removes the new exception rather
+  /// than leaving an unneeded override that would block later template edits.
+  Future<Future<bool> Function()?> movePlanWithUndo(
+    PlanEntry expected,
+    DateTime target, {
+    required bool allowConflict,
+  }) async {
+    final before = planById(expected.id);
+    if (before == null || before != expected || _isSeries(before) ||
+        before.status != PlanStatus.pending ||
+        (!allowConflict && planRescheduleConflicts(expected.id, target).isNotEmpty)) {
+      return null;
+    }
+    final repo = _planRepository;
+    if (repo is! SqlitePlanRepository) {
+      if (!updatePlan(expected.id, at: target)) return null;
+      final moved = planById(expected.id);
+      return () async => moved != null && planById(expected.id) == moved &&
+          updatePlan(expected.id, at: expected.at);
+    }
+    final stored = repo.findById(expected.id);
+    final staged = <PlanEntry>[];
+    if (!updatePlan(expected.id, at: target, staged: staged)) return null;
+    if (staged.isEmpty) return () async => true;
+    final next = staged.single;
+    final root = before.isOccurrence ? planSeriesById(expected.id) : null;
+    try {
+      final applied = await repo.commitTransitions([
+        if (root != null)
+          CommittedPlanTransition(id: root.id, before: root, after: root),
+        CommittedPlanTransition(id: next.id, before: stored, after: next),
+      ]);
+      if (!applied) return null;
+      notifyListeners();
+    } catch (_) {
+      return null;
+    }
+    return () async {
+      try {
+        final applied = await repo.commitTransitions([
+          if (root != null)
+            CommittedPlanTransition(id: root.id, before: root, after: root),
+          CommittedPlanTransition(id: next.id, before: next, after: stored),
+        ]);
+        if (applied) notifyListeners();
+        return applied;
+      } catch (_) {
+        return false;
+      }
+    };
+  }
+  /// Legacy one-day action retains its ability to keep both occurrences.
+  bool postponePlan(String id) {
+    final plan = planById(id);
+    return plan != null &&
+        reschedulePlan(id, _nextDay(plan.day), allowConflict: true);
+  }
+
   bool addPlan({
     required String title,
     required DateTime at,
     String note = '',
     Quadrant quadrant = Quadrant.importantNotUrgent,
-  }) {
-    return createPlan(title: title, at: at, note: note, quadrant: quadrant) !=
-        null;
-  }
+    PlanSchedule schedule = PlanSchedule.single,
+    DateTime? deadline,
+    bool? deadlineHasTime,
+  }) =>
+      createPlan(
+        title: title,
+        at: at,
+        note: note,
+        quadrant: quadrant,
+        schedule: schedule,
+        deadline: deadline,
+        deadlineHasTime: deadlineHasTime,
+      ) !=
+      null;
 
-  /// 新增一条计划并返回它（收集箱转计划后需要拿到 id 做撤销）
   PlanEntry? createPlan({
+    String? id,
     required String title,
     required DateTime at,
     String note = '',
     Quadrant quadrant = Quadrant.importantNotUrgent,
-    DateTime? endAt,
-    bool allDay = false,
-    bool scheduled = true,
-    int remindBeforeMinutes = PlanEntry.remindOff,
-    bool remindDue = false,
-    List<String> tagIds = const <String>[],
+    PlanSchedule schedule = PlanSchedule.single,
+    DateTime? deadline,
+    bool? deadlineHasTime,
   }) {
-    final String trimmed = title.trim();
-    if (trimmed.isEmpty) {
-      return null;
-    }
-    final DateTime now = DateTime.now();
-    final PlanEntry plan = PlanEntry(
-      id: randomId('plan'),
-      title: trimmed,
+    final plan = _draftPlan(
+      id: id,
+      title: title,
       at: at,
-      endAt: endAt != null && endAt.isAfter(at) ? endAt : null,
-      allDay: allDay,
-      scheduled: scheduled,
-      note: note.trim(),
+      note: note,
       quadrant: quadrant,
-      createdAt: now,
-      remindBeforeMinutes: _clampRemind(remindBeforeMinutes),
-      remindDue: remindDue,
-      tagIds: _cleanTagIds(tagIds),
-      updatedAt: now,
+      schedule: schedule,
+      deadline: deadline,
+      deadlineHasTime: deadlineHasTime,
     );
+    if (plan == null) return null;
     _planRepository.insert(plan);
     notifyListeners();
-    refreshPlanReminders();
     return plan;
   }
 
-  /// 新建一条「未安排」计划：有内容，先不落到日历上
-  PlanEntry? createUnscheduledPlan({
+  Future<PlanEntry?> createPlanCommitted({
+    String? id,
     required String title,
+    required DateTime at,
     String note = '',
     Quadrant quadrant = Quadrant.importantNotUrgent,
-    int remindBeforeMinutes = PlanEntry.remindOff,
-    bool remindDue = false,
-  }) {
-    final DateTime now = DateTime.now();
-    return createPlan(
+    PlanSchedule schedule = PlanSchedule.single,
+    DateTime? deadline,
+    bool? deadlineHasTime,
+    RecurrenceRule? recurrence,
+    int? reminderMinutes,
+    List<PlanReminder> reminderRules = const [],
+    InboxNote? originatingNote,
+  }) async {
+    final repository = _planRepository;
+    if (repository is! SqlitePlanRepository) return null;
+    final plan = _draftPlan(
+      id: id,
       title: title,
-      at: DateUtils.dateOnly(now),
+      at: at,
       note: note,
       quadrant: quadrant,
-      scheduled: false,
-      remindBeforeMinutes: remindBeforeMinutes,
-      remindDue: remindDue,
+      schedule: schedule,
+      deadline: deadline,
+      deadlineHasTime: deadlineHasTime,
     );
-  }
-
-  static int _clampRemind(int minutes) {
-    if (minutes < 0) {
-      return PlanEntry.remindOff;
+    if (plan == null ||
+        (reminderMinutes != null &&
+            (reminderMinutes < 0 || reminderMinutes > 525600)))
+      return null;
+    if (reminderRules.any(
+      (rule) =>
+          !rule.isValid ||
+          (rule.basis == PlanReminderBasis.deadline && plan.deadline == null),
+    )) {
+      return null;
     }
-    return minutes > PlanEntry.maxRemindMinutes
-        ? PlanEntry.maxRemindMinutes
-        : minutes;
+    if (recurrence != null &&
+        (schedule != PlanSchedule.daily ||
+            RecurrenceEngine.validate(recurrence, at) != null))
+      return null;
+    final saved = plan.copyWith(
+      recurrenceSpec: recurrence?.encode(),
+      reminderMinutes: reminderRules.isEmpty ? reminderMinutes : null,
+      reminderRules: reminderRules.toSet().toList(),
+    );
+    if (originatingNote != null) {
+      final notes = _noteRepository;
+      if (notes is! SqliteNoteRepository) return null;
+      final result = await repository.promoteNoteCommitted(
+        notes,
+        originatingNote,
+        saved,
+        firstOccurrence:
+            recurrence?.frequency == RecurrenceFrequency.afterCompletion
+            ? _occurrence(saved, saved.day, ordinal: 1)
+            : null,
+      );
+      if (result.code != R2InboxPromotionCode.applied &&
+          result.code != R2InboxPromotionCode.replayed)
+        return null;
+    } else if (recurrence?.frequency == RecurrenceFrequency.afterCompletion) {
+      final first = _occurrence(saved, saved.day, ordinal: 1);
+      final applied = await repository.commitTransitions([
+        CommittedPlanTransition(id: saved.id, before: null, after: saved),
+        CommittedPlanTransition(id: first.id, before: null, after: first),
+      ]);
+      if (!applied) return null;
+    } else {
+      await repository.insertCommitted(saved);
+    }
+    notifyListeners();
+    return saved;
   }
 
-  /// 去重、去空，保证存进去的标签 id 列表是干净的
-  static List<String> _cleanTagIds(List<String> ids) {
-    final List<String> clean = <String>[];
-    for (final String id in ids) {
-      if (id.isNotEmpty && !clean.contains(id)) {
-        clean.add(id);
+  /// All completion-based actions go through a guarded transaction so the
+  /// visible history never changes without the matching successor update.
+  Future<CompletionEffect> changeCompletionOccurrence(
+    String id,
+    CompletionAction action, {
+    DateTime? now,
+    DateTime? nextDay,
+    bool stopOnAbandon = false,
+    bool restoreIndependent = false,
+  }) async {
+    final repo = _planRepository;
+    final saved = repo.findById(id);
+    final current = action == CompletionAction.restore &&
+            saved?.skipped == true &&
+            saved?.suppressed == false
+        ? saved
+        : planById(id);
+    final ordinal = current?.chainOrdinal;
+    final series = current == null ? null : planSeriesById(id);
+    if (repo is! SqlitePlanRepository ||
+        current == null ||
+        ordinal == null ||
+        series == null || series.seriesArchived)
+      return CompletionEffect.invalid;
+    final version = ChainRevisions.atOrdinal(
+      series,
+      action == CompletionAction.restore ? ordinal : ordinal + 1,
+    );
+    final spec = version.recurrenceSpec;
+    if (spec == null) return CompletionEffect.invalid;
+    final RecurrenceRule rule;
+    try {
+      rule = RecurrenceRule.decode(spec);
+    } catch (_) {
+      return CompletionEffect.invalid;
+    }
+    if (action != CompletionAction.restore &&
+            current.status != PlanStatus.pending ||
+        action == CompletionAction.restore &&
+            current.status == PlanStatus.pending &&
+            !current.skipped) {
+      return CompletionEffect.invalid;
+    }
+    final successorId = PlanEntry.chainOccurrenceId(series.id, ordinal + 1);
+    final successor = repo.findById(successorId);
+    final recorded =
+        successor != null &&
+        (_sessionRepository.readAll().any(
+              (session) => session.planLink?.planId == successor.id,
+            ) ||
+            successor.chainTouched ||
+            successor.status != PlanStatus.pending ||
+            successor.isExcluded ||
+            repo.findById(
+                  PlanEntry.chainOccurrenceId(series.id, ordinal + 2),
+                ) !=
+                null);
+    var outcome = CompletionRecurrence.decide(
+      rule: rule,
+      anchor: version.at,
+      current: RecurrenceOccurrence(
+        current.occurrenceDay!,
+        current.at,
+        ordinal,
+      ),
+      action: action,
+      completedAt: now ?? DateTime.now(),
+      abandonNextDay: nextDay,
+      abandonStops: stopOnAbandon,
+      successorState: successor == null
+          ? SuccessorState.none
+          : (recorded ? SuccessorState.recorded : SuccessorState.untouched),
+    );
+    if (outcome.effect == CompletionEffect.historyConflict) {
+      if (!restoreIndependent ||
+          successor == null ||
+          action != CompletionAction.restore) {
+        return outcome.effect;
       }
+      // A separately restored one-off does not reopen a second active branch.
+      // Stable ID makes retrying the decision idempotent.
+      final copyId = 'r2-independent-${Uri.encodeComponent(id)}';
+      if (repo.findById(copyId) != null) return CompletionEffect.restore;
+      final copy = PlanEntry(
+        id: copyId,
+        title: current.title,
+        at: current.at,
+        note: current.note,
+        quadrant: current.quadrant,
+        schedule: current.deadline == null
+            ? PlanSchedule.single
+            : PlanSchedule.deadline,
+        deadline: current.deadline,
+        deadlineHasTime: current.deadlineHasTime,
+        reminderMinutes: current.reminderMinutes,
+        reminderRules: current.reminderRules,
+        createdAt: now ?? DateTime.now(),
+      );
+      final applied = await repo.commitTransitions([
+        CommittedPlanTransition(
+          id: current.id,
+          before: current,
+          after: current,
+        ),
+        CommittedPlanTransition(
+          id: successor.id,
+          before: successor,
+          after: successor,
+        ),
+        CommittedPlanTransition(id: copy.id, before: null, after: copy),
+      ]);
+      if (applied) notifyListeners();
+      return applied
+          ? CompletionEffect.restore
+          : CompletionEffect.historyConflict;
     }
-    return List<String>.unmodifiable(clean);
+    if (outcome.effect == CompletionEffect.invalid ||
+        outcome.effect == CompletionEffect.requiresAbandonChoice)
+      return outcome.effect;
+    final status = switch (action) {
+      CompletionAction.restore || CompletionAction.skip => PlanStatus.pending,
+      CompletionAction.complete => PlanStatus.completed,
+      _ => PlanStatus.abandoned,
+    };
+    final cutoff = series.seriesStopsOn;
+    if (cutoff != null && outcome.successor != null &&
+        !outcome.successor!.originalDay.isBefore(cutoff)) {
+      outcome = const CompletionDecision(CompletionEffect.end);
+    }
+    final generated = outcome.successor;
+    final applied = await repo.commitTransitions([
+      CommittedPlanTransition(id: series.id, before: series, after: series),
+      CommittedPlanTransition(
+        id: current.id,
+        before: current,
+        after: current.copyWith(
+          status: status,
+          skipped: action == CompletionAction.skip,
+          chainTouched: true,
+        ),
+      ),
+      if (generated != null)
+        CommittedPlanTransition(
+          id: successorId,
+          before: null,
+          after: _occurrence(
+            version,
+            generated.originalDay,
+            ordinal: generated.ordinal,
+          ),
+        ),
+      if (outcome.effect == CompletionEffect.restoreAndWithdraw &&
+          successor != null)
+        CommittedPlanTransition(
+          id: successor.id,
+          before: successor,
+          after: null,
+        ),
+    ]);
+    if (applied) notifyListeners();
+    return applied ? outcome.effect : CompletionEffect.historyConflict;
   }
 
-  /// 给一条计划设置标签（替换式）
-  bool setPlanTags(String id, List<String> tagIds) =>
-      updatePlan(id, tagIds: tagIds);
+  Future<bool> undoCommittedInboxPromotion(String planId) async {
+    final plans = _planRepository;
+    final notes = _noteRepository;
+    if (plans is! SqlitePlanRepository || notes is! SqliteNoteRepository)
+      return false;
+    final result = await plans.undoNoteCommitted(notes, planId);
+    if (result.code == R2InboxPromotionCode.undone) notifyListeners();
+    return result.code == R2InboxPromotionCode.undone ||
+        result.code == R2InboxPromotionCode.alreadyUndone;
+  }
 
-  /// 修改一条计划：只覆盖传入的字段，id 与创建时间不变。
-  ///
-  /// 重复计划的某一期被单独修改时，自动打上 exception 标记：
-  /// 之后「修改整个系列」会跳过它，不会把用户手改的内容盖掉。
+  PlanEntry? _draftPlan({
+    required String? id,
+    required String title,
+    required DateTime at,
+    required String note,
+    required Quadrant quadrant,
+    required PlanSchedule schedule,
+    required DateTime? deadline,
+    required bool? deadlineHasTime,
+  }) {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty ||
+        (id != null &&
+            (id.isEmpty ||
+                PlanEntry.isReservedOccurrenceId(id) ||
+                _planRepository.findById(id) != null))) {
+      return null;
+    }
+    final hasDeadlineTime =
+        deadlineHasTime ?? PlanEntry.inferDeadlineTime(deadline?.toLocal());
+    if ((schedule == PlanSchedule.deadline && deadline == null) ||
+        (schedule == PlanSchedule.single && deadline != null) ||
+        (PlanEntry.dueMoment(deadline, hasDeadlineTime)?.isBefore(at) ??
+            false)) {
+      return null;
+    }
+    final plan = PlanEntry(
+      id: id ?? randomId('plan'),
+      title: trimmed,
+      at: at.toLocal(),
+      note: note.trim(),
+      quadrant: quadrant,
+      schedule: schedule,
+      deadline: deadline?.toLocal(),
+      deadlineHasTime: deadline != null && hasDeadlineTime,
+      createdAt: DateTime.now(),
+    );
+    return plan;
+  }
+
+  static const _leaveDeadline = Object();
+
+  /// Update one working entry. For generated IDs this materializes one
+  /// exception; editing the entire daily pattern is always opt-in.
   bool updatePlan(
     String id, {
     String? title,
     DateTime? at,
     String? note,
     Quadrant? quadrant,
-    DateTime? endAt,
-    bool clearEndAt = false,
-    bool? allDay,
-    bool? scheduled,
-    int? remindBeforeMinutes,
-    bool? remindDue,
-    List<String>? tagIds,
+    PlanSchedule? schedule,
+    Object? deadline = _leaveDeadline,
+    bool? deadlineHasTime,
+    List<PlanReminder>? reminderRules,
+    List<PlanEntry>? staged,
   }) {
-    final PlanEntry? plan = _planRepository.findById(id);
-    if (plan == null) {
-      return false;
-    }
-    final String? trimmed = title?.trim();
-    if (trimmed != null && trimmed.isEmpty) {
-      return false;
-    }
-    final bool becomesScheduled = scheduled ?? plan.scheduled;
-    _planRepository.update(
-      plan.copyWith(
-        title: trimmed,
+    final plan = planById(id);
+    if (plan == null) return false;
+    if (_isSeries(plan)) {
+      if (schedule != null && schedule != PlanSchedule.daily) return false;
+      return updatePlanSeries(
+        id,
+        title: title,
         at: at,
-        note: note?.trim(),
+        note: note,
         quadrant: quadrant,
-        endAt: clearEndAt ? null : (endAt ?? plan.endAt),
-        allDay: allDay,
-        scheduled: becomesScheduled,
-        // 单次修改重复计划的某一期：标记为例外
-        isException: plan.isRecurring ? true : plan.isException,
-        remindBeforeMinutes: remindBeforeMinutes == null
-            ? null
-            : _clampRemind(remindBeforeMinutes),
-        remindDue: remindDue,
-        tagIds: tagIds == null ? null : _cleanTagIds(tagIds),
-        updatedAt: DateTime.now(),
-      ),
+        deadline: deadline,
+        deadlineHasTime: deadlineHasTime,
+        reminderRules: reminderRules,
+        staged: staged,
+      );
+    }
+    final trimmed = title?.trim();
+    if (trimmed != null && trimmed.isEmpty) return false;
+    final nextSchedule = schedule ?? plan.schedule;
+    final nextAt = (at ?? plan.at).toLocal();
+    if (plan.isOccurrence && nextSchedule != PlanSchedule.daily) return false;
+    if (!identical(deadline, _leaveDeadline) &&
+        deadline != null &&
+        deadline is! DateTime)
+      return false;
+    final nextDeadline = identical(deadline, _leaveDeadline)
+        ? (nextSchedule != PlanSchedule.single ? plan.deadline : null)
+        : (deadline as DateTime?)?.toLocal();
+    final hasDeadlineTime =
+        deadlineHasTime ??
+        (nextDeadline == plan.deadline
+            ? plan.deadlineHasTime
+            : PlanEntry.inferDeadlineTime(nextDeadline));
+    final nextRules = reminderRules?.toSet().toList();
+    if (nextDeadline == null &&
+        (nextRules ?? plan.effectiveReminderRules).any(
+          (rule) => rule.basis == PlanReminderBasis.deadline,
+        )) {
+      return false;
+    }
+    final nextDue = PlanEntry.dueMoment(nextDeadline, hasDeadlineTime);
+    if ((nextSchedule == PlanSchedule.deadline && nextDeadline == null) ||
+        (nextSchedule == PlanSchedule.single && nextDeadline != null) ||
+        (nextDue != null &&
+            nextDue != plan.effectiveDeadline &&
+            nextDue.isBefore(nextAt))) {
+      return false;
+    }
+    final updated = plan.copyWith(
+      title: trimmed,
+      at: nextAt,
+      note: note == plan.note ? note : note?.trim(),
+      quadrant: quadrant,
+      schedule: nextSchedule,
+      deadline: nextDeadline,
+      deadlineHasTime: nextDeadline != null && hasDeadlineTime,
+      reminderMinutes: nextRules == null ? plan.reminderMinutes : null,
+      reminderRules: nextRules,
+      status: !plan.isOccurrence && nextSchedule == PlanSchedule.daily
+          ? PlanStatus.pending
+          : plan.status,
     );
-    notifyListeners();
-    refreshPlanReminders();
+    if (updated != plan) {
+      void publish(PlanEntry entry) {
+        if (staged == null) {
+          _writePlan(entry);
+        } else {
+          staged.add(entry);
+        }
+      }
+      publish(
+        updated.chainOrdinal == null
+            ? updated
+            : updated.copyWith(chainTouched: true),
+      );
+      // A completed/abandoned one-off converted to daily retains its outcome
+      // on the new series's first date, not on every projected day.
+      if (!plan.isOccurrence &&
+          nextSchedule == PlanSchedule.daily &&
+          plan.status != PlanStatus.pending) {
+        final first = _occurrence(updated, updated.day);
+        publish(first.copyWith(status: plan.status));
+      }
+      if (staged == null) notifyListeners();
+    }
     return true;
   }
 
-  /// 删除一条计划。
-  ///
-  /// 重复计划的某一期走「跳过」：删掉这一行并在系列里留一条 skipped，
-  /// 否则下次生成会把它插回来。
-  bool deletePlan(String id) {
-    final PlanEntry? plan = _planRepository.findById(id);
-    if (plan == null) {
+  bool updatePlanSeries(
+    String id, {
+    String? title,
+    DateTime? at,
+    String? note,
+    Quadrant? quadrant,
+    Object? deadline = _leaveDeadline,
+    bool? deadlineHasTime,
+    List<PlanReminder>? reminderRules,
+    RecurrenceRule? recurrence,
+    List<PlanEntry>? staged,
+  }) {
+    final plan = planSeriesById(id);
+    if (plan == null || plan.seriesArchived) return false;
+    final trimmed = title?.trim();
+    if (trimmed != null && trimmed.isEmpty) return false;
+    if (!identical(deadline, _leaveDeadline) &&
+        deadline != null &&
+        deadline is! DateTime)
+      return false;
+    final nextAt = (at ?? plan.at).toLocal();
+    if (recurrence != null || nextAt != plan.at.toLocal()) {
+      final RecurrenceRule previous;
+      try {
+        previous = plan.recurrenceSpec == null
+            ? RecurrenceRule(frequency: RecurrenceFrequency.daily)
+            : RecurrenceRule.decode(plan.recurrenceSpec!);
+      } catch (_) {
+        return false;
+      }
+      final desired = recurrence ?? previous;
+      // An active chain has sequence identity; changing recurrence families
+      // requires a separate, explicit history-preserving conversion.
+      if ((previous.frequency == RecurrenceFrequency.afterCompletion) !=
+              (desired.frequency == RecurrenceFrequency.afterCompletion) ||
+          RecurrenceEngine.validate(desired, nextAt) != null) return false;
+      if (desired.frequency == RecurrenceFrequency.afterCompletion &&
+          desired.count != null &&
+          _planRepository.readAll().any((record) =>
+              record.seriesId == plan.id &&
+              (record.chainOrdinal ?? 0) > desired.count!)) return false;
+    }
+    final nextDeadline = identical(deadline, _leaveDeadline)
+        ? plan.deadline
+        : (deadline as DateTime?)?.toLocal();
+    final hasDeadlineTime =
+        deadlineHasTime ??
+        (nextDeadline == plan.deadline
+            ? plan.deadlineHasTime
+            : PlanEntry.inferDeadlineTime(nextDeadline));
+    final nextRules = reminderRules?.toSet().toList();
+    if (nextDeadline == null &&
+        (nextRules ?? plan.effectiveReminderRules).any(
+          (rule) => rule.basis == PlanReminderBasis.deadline,
+        )) {
       return false;
     }
-    if (plan.isRecurring) {
-      _recurrence.skipOccurrence(plan);
+    final nextDue = PlanEntry.dueMoment(nextDeadline, hasDeadlineTime);
+    if (nextDue != null &&
+        nextDue != plan.effectiveDeadline &&
+        nextDue.isBefore(nextAt)) {
+      return false;
+    }
+    var revisions = plan.seriesRevisions;
+    if (recurrence != null && recurrence.encode() != plan.recurrenceSpec) {
+      revisions = null;
+    } else if (revisions != null) {
+      // A global edit changes only explicitly modified fields in later
+      // versions. Original boundaries, rule anchors and history stay stable.
+      final scheduleClockChanged = nextAt.hour != plan.at.hour ||
+          nextAt.minute != plan.at.minute ||
+          nextAt.second != plan.at.second;
+      final deadlineChanged = nextDeadline != plan.deadline ||
+          hasDeadlineTime != plan.deadlineHasTime;
+      try {
+        if (_fixedRule(plan) != null && SeriesRevisions.windows(plan)
+            .skip(1).any((window) => window.from!.isBefore(_localDay(nextAt)))) {
+          return false;
+        }
+        final map = _fixedRule(plan) == null
+            ? ChainRevisions.mapTemplates : SeriesRevisions.mapTemplates;
+        revisions = map(plan, (version) {
+          final versionAt =
+              scheduleClockChanged ? _withDay(nextAt, version.day) : version.at;
+          final offset = nextDeadline == null
+              ? 0
+              : RecurrenceEngine.civil(nextDeadline)
+                  .difference(RecurrenceEngine.civil(nextAt)).inDays;
+          final due = !deadlineChanged ? version.deadline : nextDeadline == null
+              ? null
+              : _withDay(nextDeadline, DateTime(version.day.year,
+                  version.day.month, version.day.day + offset));
+          final timed = deadlineChanged ? hasDeadlineTime : version.deadlineHasTime;
+          if (((deadlineChanged || scheduleClockChanged) &&
+                  (PlanEntry.dueMoment(due, timed)?.isBefore(versionAt) ?? false)) ||
+              (due == null && (nextRules ?? version.effectiveReminderRules).any(
+                  (rule) => rule.basis == PlanReminderBasis.deadline))) {
+            throw const FormatException('Invalid propagated series fields');
+          }
+          return version.copyWith(
+            title: trimmed == plan.title ? null : trimmed,
+            note: note == null || note == plan.note ? null : note.trim(),
+            at: versionAt,
+            quadrant: quadrant == plan.quadrant ? null : quadrant,
+            deadline: due,
+            deadlineHasTime: due != null && timed,
+            reminderRules: nextRules,
+            reminderMinutes: nextRules == null ? version.reminderMinutes : null,
+          );
+        });
+      } on FormatException {
+        return false;
+      }
+    }
+    final updated = plan.copyWith(
+      title: trimmed,
+      at: nextAt,
+      note: note == plan.note ? note : note?.trim(),
+      quadrant: quadrant,
+      deadline: nextDeadline,
+      deadlineHasTime: nextDeadline != null && hasDeadlineTime,
+      reminderMinutes: nextRules == null ? plan.reminderMinutes : null,
+      reminderRules: nextRules,
+      recurrenceSpec: recurrence?.encode() ?? plan.recurrenceSpec,
+      seriesRevisions: revisions,
+    );
+    final writes = <PlanEntry>[];
+    if (updated != plan) writes.add(updated);
+    if (writes.isNotEmpty && _fixedRule(plan) == null && plan.recurrenceSpec != null) {
+      final linkedIds = {
+        for (final session in _sessionRepository.readAll())
+          if (session.planLink case final link?) link.planId,
+      };
+      for (final item in _planRepository.readAll()) {
+        if (item.seriesId != plan.id || item.chainOrdinal == null ||
+            item.status != PlanStatus.pending || item.chainTouched ||
+            item.isExcluded || linkedIds.contains(item.id)) continue;
+        final version = ChainRevisions.atOrdinal(updated, item.chainOrdinal!);
+        final projected = _occurrence(version, item.day, ordinal: item.chainOrdinal);
+        final movedClock = nextAt.hour != plan.at.hour ||
+            nextAt.minute != plan.at.minute || nextAt.second != plan.at.second;
+        final deadlineChanged = nextDeadline != plan.deadline ||
+            hasDeadlineTime != plan.deadlineHasTime;
+        final revised = item.copyWith(
+          title: trimmed == null || trimmed == plan.title ? null : version.title,
+          at: movedClock ? projected.at : item.at,
+          note: note == null || note == plan.note ? null : version.note,
+          quadrant: quadrant == null || quadrant == plan.quadrant
+              ? null : version.quadrant,
+          deadline: deadlineChanged ? projected.deadline : item.deadline,
+          deadlineHasTime: deadlineChanged ? projected.deadlineHasTime : null,
+          reminderRules: nextRules == null ? null : projected.reminderRules,
+          reminderMinutes: nextRules == null ? item.reminderMinutes : null,
+        );
+        if ((movedClock || deadlineChanged) &&
+            (revised.effectiveDeadline?.isBefore(revised.at) ?? false)) return false;
+        if (revised != item) writes.add(revised);
+      }
+    }
+    if (writes.isNotEmpty) {
+      if (staged == null) {
+        for (final entry in writes) {
+          _writePlan(entry);
+        }
+        notifyListeners();
+      } else {
+        staged.addAll(writes);
+      }
+    }
+    return true;
+  }
+
+  PlanEntry? fixedSeriesDraft(PlanEntry occurrence) {
+    final root = planSeriesById(occurrence.id);
+    final original = occurrence.occurrenceDay;
+    if (root == null || original == null || occurrence.chainOrdinal != null) {
+      return null;
+    }
+    final projected = _fixedBetween(root, original, _nextDay(original)).iterator;
+    if (!projected.moveNext()) return null;
+    final template = _versionOn(root, original);
+    final projection = _occurrence(root, original);
+    final rule = _fixedRule(template)!;
+    final limit = rule.count;
+    // Editing fields from the third instance of a five-count rule does not
+    // silently extend it to five more. An explicit new count in the editor
+    // can replace this remaining-count default.
+    final recurrence = limit == null ? rule : RecurrenceRule(
+      frequency: rule.frequency,
+      interval: rule.interval,
+      weekdays: rule.weekdays,
+      monthlyPattern: rule.monthlyPattern,
+      dayOfMonth: rule.dayOfMonth,
+      nth: rule.nth,
+      weekday: rule.weekday,
+      monthOfYear: rule.monthOfYear,
+      count: limit - projected.current.ordinal + 1,
+    );
+    return template.copyWith(
+      at: projection.at,
+      deadline: projection.deadline,
+      recurrenceSpec: recurrence.encode(),
+      reminderRules: projection.reminderRules,
+      seriesRevisions: null,
+    );
+  }
+
+  PlanEntry? completionSeriesDraft(PlanEntry occurrence) {
+    final ordinal = occurrence.chainOrdinal;
+    final root = planSeriesById(occurrence.id);
+    if (ordinal == null || root == null || root.seriesArchived ||
+        planById(occurrence.id) != occurrence ||
+        occurrence.status != PlanStatus.pending ||
+        _planRepository.findById(
+          PlanEntry.chainOccurrenceId(root.id, ordinal + 1),
+        ) != null) return null;
+    final version = ChainRevisions.atOrdinal(root, ordinal);
+    final raw = version.recurrenceSpec;
+    if (raw == null) return null;
+    final rule = RecurrenceRule.decode(raw);
+    return version.copyWith(
+      at: occurrence.at,
+      deadline: occurrence.deadline,
+      deadlineHasTime: occurrence.deadlineHasTime,
+      recurrenceSpec: RecurrenceRule(
+        frequency: RecurrenceFrequency.afterCompletion,
+        interval: rule.interval,
+        until: rule.until,
+        count: rule.count == null ? null : rule.count! - ordinal + 1,
+      ).encode(),
+      reminderRules: occurrence.reminderRules,
+      seriesRevisions: null,
+      seriesStopsOn: null,
+    );
+  }
+
+  /// Scope an edit by the current immutable ordinal. Only the pending tail
+  /// and ungenerated successor defaults can be edited from this scope.
+  Future<bool> saveCompletionSeriesRevision({
+    required PlanEntry expectedSeries,
+    required PlanEntry expectedOccurrence,
+    required RecurrenceRule rule,
+    required DateTime at,
+    required String title,
+    required String note,
+    Quadrant? quadrant,
+    required DateTime? deadline,
+    required bool deadlineHasTime,
+    List<PlanReminder>? reminderRules,
+  }) async {
+    final repo = _planRepository;
+    final root = planSeriesById(expectedSeries.id);
+    final ordinal = expectedOccurrence.chainOrdinal;
+    final draft = completionSeriesDraft(expectedOccurrence);
+    final start = at.toLocal();
+    final due = deadline?.toLocal();
+    final rules = reminderRules?.toSet().toList();
+    if (repo is! SqlitePlanRepository || root == null ||
+        root != expectedSeries || ordinal == null || draft == null ||
+        rule.frequency != RecurrenceFrequency.afterCompletion ||
+        RecurrenceEngine.validate(rule, start) != null ||
+        title.trim().isEmpty ||
+        (PlanEntry.dueMoment(due, deadlineHasTime)?.isBefore(start) ?? false) ||
+        (rules ?? draft.effectiveReminderRules).any((rule) =>
+          !rule.isValid || due == null && rule.basis == PlanReminderBasis.deadline))
+      return false;
+    final absoluteRule = RecurrenceRule(
+      frequency: RecurrenceFrequency.afterCompletion,
+      interval: rule.interval,
+      until: rule.until,
+      count: rule.count == null ? null : rule.count! + ordinal - 1,
+    );
+    final nextTemplate = draft.copyWith(
+      at: start,
+      title: title.trim(),
+      note: note == draft.note ? note : note.trim(),
+      quadrant: quadrant,
+      deadline: due,
+      deadlineHasTime: due != null && deadlineHasTime,
+      recurrenceSpec: absoluteRule.encode(),
+      reminderRules: rules,
+      reminderMinutes: rules == null ? draft.reminderMinutes : null,
+    );
+    final nextSeries = root.copyWith(
+      seriesRevisions: ChainRevisions.append(root, ordinal, nextTemplate),
+    );
+    final current = expectedOccurrence;
+    final protected = current.chainTouched || _sessionRepository.readAll().any(
+      (session) => session.planLink?.planId == current.id,
+    );
+    final nextCurrent = protected ? current : current.copyWith(
+      chainTouched: true,
+      at: start,
+      title: nextTemplate.title,
+      note: nextTemplate.note,
+      quadrant: quadrant,
+      deadline: due,
+      deadlineHasTime: nextTemplate.deadlineHasTime,
+      reminderRules: rules,
+      reminderMinutes: rules == null ? current.reminderMinutes : null,
+    );
+    try {
+      final applied = await repo.commitTransitions([
+        CommittedPlanTransition(id: root.id, before: root, after: nextSeries),
+        CommittedPlanTransition(id: current.id, before: current, after: nextCurrent),
+      ]);
+      if (applied) notifyListeners();
+      return applied;
+    } catch (_) {
+      return false;
+    }
+  }
+  /// Update one effective segment atomically without re-keying occurrences.
+  /// Published exceptions (including task/focus history and tombstones) live
+  /// on their original occurrence identities and are never rewritten here.
+  Future<bool> saveFixedSeriesRevision({
+    required PlanEntry expectedSeries,
+    required DateTime effectiveFrom,
+    required RecurrenceRule rule,
+    required DateTime at,
+    required String title,
+    required String note,
+    Quadrant? quadrant,
+    required DateTime? deadline,
+    required bool deadlineHasTime,
+    List<PlanReminder>? reminderRules,
+  }) async {
+    final repo = _planRepository;
+    final root = planSeriesById(expectedSeries.id);
+    final from = _localDay(effectiveFrom);
+    final start = at.toLocal();
+    final due = deadline?.toLocal();
+    final nextRules = reminderRules?.toSet().toList();
+    if (repo is! SqlitePlanRepository ||
+        root != expectedSeries ||
+        root == null ||
+        rule.frequency == RecurrenceFrequency.afterCompletion ||
+        _fixedRule(root) == null ||
+        !_fixedBetween(root, from, _nextDay(from)).iterator.moveNext() ||
+        start.isBefore(from) ||
+        title.trim().isEmpty ||
+        RecurrenceEngine.validate(rule, start) != null ||
+        (PlanEntry.dueMoment(due, deadlineHasTime)?.isBefore(start) ?? false)) {
+      return false;
+    }
+    final old = _versionOn(root, from);
+    if ((nextRules ?? old.effectiveReminderRules).any(
+      (rule) => !rule.isValid ||
+          (due == null && rule.basis == PlanReminderBasis.deadline),
+    )) return false;
+    final next = old.copyWith(
+      at: start,
+      title: title.trim(),
+      note: note == old.note ? note : note.trim(),
+      quadrant: quadrant,
+      deadline: due,
+      deadlineHasTime: due != null && deadlineHasTime,
+      recurrenceSpec: rule.encode(),
+      seriesRevisions: null,
+      reminderRules: nextRules,
+      reminderMinutes: nextRules == null ? old.reminderMinutes : null,
+    );
+    final updated = root.copyWith(
+      seriesRevisions: SeriesRevisions.append(root, from, next),
+    );
+    final applied = await repo.commitTransitions([
+      CommittedPlanTransition(id: root.id, before: root, after: updated),
+    ]);
+    if (applied) notifyListeners();
+    return applied;
+  }
+
+  /// Snapshot-guarded editor update. Publish successful SQLite edits only
+  /// after their transaction commits; rejected or failed writes keep the UI draft.
+  Future<bool> savePlanEditCommitted({
+    required PlanEntry expectedPlan,
+    required bool editSeries,
+    required String title,
+    required DateTime at,
+    required String note,
+    Quadrant? quadrant,
+    required PlanSchedule schedule,
+    required DateTime? deadline,
+    required bool deadlineHasTime,
+    List<PlanReminder>? reminderRules,
+    RecurrenceRule? recurrence,
+  }) async {
+    final id = expectedPlan.id;
+    final current = editSeries ? planSeriesById(id) : planById(id);
+    if (current == null || current != expectedPlan) return false;
+
+    final repository = _planRepository;
+    final staged = repository is SqlitePlanRepository ? <PlanEntry>[] : null;
+    final valid = editSeries
+        ? updatePlanSeries(
+            id,
+            title: title,
+            at: at,
+            note: note,
+            quadrant: quadrant,
+            deadline: deadline,
+            deadlineHasTime: deadlineHasTime,
+            reminderRules: reminderRules,
+            recurrence: recurrence,
+            staged: staged,
+          )
+        : updatePlan(
+            id,
+            title: title,
+            at: at,
+            note: note,
+            quadrant: quadrant,
+            schedule: current.isOccurrence ? null : schedule,
+            deadline: current.isOccurrence ? _leaveDeadline : deadline,
+            deadlineHasTime: current.isOccurrence ? null : deadlineHasTime,
+            reminderRules: reminderRules,
+            staged: staged,
+          );
+    if (!valid || staged == null || staged.isEmpty) return valid;
+    if (repository is! SqlitePlanRepository) return false;
+    try {
+      final saved = await repository.commitTransitions([
+        for (final entry in staged)
+          CommittedPlanTransition(
+            id: entry.id,
+            before: repository.findById(entry.id),
+            after: entry,
+          ),
+      ]);
+      if (saved) notifyListeners();
+      return saved;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// End a rule without deleting records or changing published identifiers.
+  Future<bool> stopPlanSeries(String id, {DateTime? effectiveFrom}) =>
+      _closeSeries(id, effectiveFrom: _localDay(effectiveFrom ?? today));
+
+  /// Remove the template and unworked future instances from normal views.
+  /// Recorded outcomes and plan-linked focus history remain resolvable.
+  Future<bool> deletePlanSeriesPreservingHistory(String id) =>
+      _closeSeries(id, archive: true);
+
+  Future<bool> _closeSeries(
+    String id, {
+    DateTime? effectiveFrom,
+    bool archive = false,
+  }) async {
+    final root = planSeriesById(id);
+    final repo = _planRepository;
+    if (root == null || repo is! SqlitePlanRepository) return false;
+    if (root.seriesArchived) return archive;
+    final oldStop = root.seriesStopsOn;
+    if (!archive && oldStop != null && !effectiveFrom!.isBefore(oldStop)) {
+      return true;
+    }
+    final linkedIds = {
+      for (final session in _sessionRepository.readAll())
+        if (session.planLink case final link?) link.planId,
+    };
+    final updates = <CommittedPlanTransition>[
+      CommittedPlanTransition(
+        id: root.id,
+        before: root,
+        after: root.copyWith(
+          seriesStopsOn: archive ? root.day : effectiveFrom,
+          seriesArchived: archive,
+        ),
+      ),
+      for (final item in repo.readAll())
+        if (item.seriesId == root.id &&
+            item.status == PlanStatus.pending &&
+            !item.isExcluded &&
+            !linkedIds.contains(item.id) &&
+            (archive || !item.occurrenceDay!.isBefore(effectiveFrom!)))
+          CommittedPlanTransition(
+            id: item.id,
+            before: item,
+            after: item.copyWith(suppressed: true),
+          ),
+    ];
+    // Focus could be recorded against a projected, unmaterialized occurrence.
+    // Keep that reference navigable after removing its virtual date.
+    for (final linkedId in linkedIds) {
+      final key = PlanEntry.parseOccurrenceId(linkedId);
+      if (key?.seriesId != root.id || repo.findById(linkedId) != null) continue;
+      final current = planById(linkedId);
+      if (current != null &&
+          (archive || !key!.day.isBefore(effectiveFrom!))) {
+        updates.add(CommittedPlanTransition(
+          id: current.id,
+          before: null,
+          after: current,
+        ));
+      }
+    }
+    try {
+      final applied = await repo.commitTransitions(updates);
+      if (applied) notifyListeners();
+      return applied;
+    } catch (_) {
+      return false;
+    }
+  }
+  bool deletePlan(String id) {
+    final plan = planById(id);
+    if (plan == null || plan.chainOrdinal != null || _isSeries(plan)) return false;
+    if (plan.isOccurrence) {
+      _writePlan(plan.copyWith(suppressed: true, status: PlanStatus.abandoned));
     } else if (!_planRepository.delete(id)) {
       return false;
     }
     notifyListeners();
-    refreshPlanReminders();
     return true;
-  }
-
-  /// 归档 / 取消归档一条计划。
-  ///
-  /// [wholeSeries] 为 true 且这条计划属于重复系列时，归档整个系列：
-  /// 停止生成未来周期，已经存在的历史实例与完成记录原样保留。
-  bool setPlanArchived(String id, bool archived, {bool wholeSeries = false}) {
-    final PlanEntry? plan = _planRepository.findById(id);
-    if (plan == null) {
-      return false;
-    }
-    if (wholeSeries && plan.seriesId != null) {
-      for (final PlanEntry item in _planRepository.bySeries(plan.seriesId!)) {
-        _planRepository.update(
-          item.copyWith(archived: archived, updatedAt: DateTime.now()),
-        );
-      }
-      final PlanSeries? series = _seriesRepository.findById(plan.seriesId!);
-      if (series != null && series.archived != archived) {
-        _seriesRepository.update(
-          series.copyWith(archived: archived, updatedAt: DateTime.now()),
-        );
-      }
-      notifyListeners();
-      refreshPlanReminders();
-      return true;
-    }
-    _planRepository.update(
-      plan.copyWith(archived: archived, updatedAt: DateTime.now()),
-    );
-    notifyListeners();
-    refreshPlanReminders();
-    return true;
-  }
-
-  /// 记一次「真正用到这条计划」：按最近使用排序靠它
-  void touchPlan(String id, {DateTime? at}) {
-    final PlanEntry? plan = _planRepository.findById(id);
-    if (plan == null) {
-      return;
-    }
-    _planRepository.update(plan.copyWith(lastUsedAt: at ?? DateTime.now()));
-    notifyListeners();
-  }
-
-  /// 把一条未安排计划安排到某个日期
-  bool schedulePlan(
-    String id,
-    DateTime at, {
-    DateTime? endAt,
-    bool allDay = false,
-  }) {
-    return updatePlan(
-      id,
-      at: at,
-      endAt: endAt,
-      allDay: allDay,
-      scheduled: true,
-    );
-  }
-
-  /// 移动计划到另一天，保留原来的时分与时长（拖动改日期用）
-  bool movePlanToDay(String id, DateTime day) {
-    final PlanEntry? plan = _planRepository.findById(id);
-    if (plan == null) {
-      return false;
-    }
-    final DateTime target = DateTime(
-      day.year,
-      day.month,
-      day.day,
-      plan.at.hour,
-      plan.at.minute,
-    );
-    if (plan.isRecurring) {
-      _recurrence.moveOccurrence(plan, newStart: target);
-      notifyListeners();
-      refreshPlanReminders();
-      return true;
-    }
-    return updatePlan(id, at: target);
-  }
-
-  // ---------------------------------------------------------------------------
-  // 重复计划
-  // ---------------------------------------------------------------------------
-
-  /// 全部重复系列
-  List<PlanSeries> get planSeries =>
-      List<PlanSeries>.unmodifiable(_seriesRepository.readAll());
-
-  PlanSeries? seriesById(String id) => _seriesRepository.findById(id);
-
-  /// 新建重复计划：写系列 + 立刻生成首期
-  PlanSeries? createRecurringPlan({
-    required String title,
-    required DateTime startAt,
-    required RecurrenceRule rule,
-    DateTime? endAt,
-    String note = '',
-    Quadrant quadrant = Quadrant.importantNotUrgent,
-    bool allDay = false,
-    int remindBeforeMinutes = PlanEntry.remindOff,
-    bool remindDue = false,
-    List<String> tagIds = const <String>[],
-  }) {
-    final String trimmed = title.trim();
-    if (trimmed.isEmpty) {
-      return null;
-    }
-    final PlanSeries series = _recurrence.createSeries(
-      id: randomId('series'),
-      title: trimmed,
-      startAt: startAt,
-      rule: rule,
-      endAt: endAt != null && endAt.isAfter(startAt) ? endAt : null,
-      note: note.trim(),
-      quadrant: quadrant,
-      allDay: allDay,
-      remindBeforeMinutes: _clampRemind(remindBeforeMinutes),
-      remindDue: remindDue,
-      tagIds: _cleanTagIds(tagIds),
-    );
-    notifyListeners();
-    refreshPlanReminders();
-    return series;
-  }
-
-  /// 修改整个系列（规则 + 未来实例）
-  bool updateRecurringSeries(PlanSeries updated) {
-    if (updated.title.trim().isEmpty) {
-      return false;
-    }
-    _recurrence.applySeriesEdit(
-      updated.copyWith(title: updated.title.trim(), note: updated.note.trim()),
-    );
-    notifyListeners();
-    refreshPlanReminders();
-    return true;
-  }
-
-  /// 把某一期的改动推广到整个系列：日期整体平移，时刻与时长取这次的值。
-  ///
-  /// 规则必须跟着平移，否则「挪到周三」对按星期重复的系列毫无作用：
-  /// - 每天：只平移锚点；
-  /// - 每周：把选中的星期整体平移相同的天数；
-  /// - 每月：每月日期改成新的日号（短月由规则夹到最后一天）。
-  ///
-  /// 已完成的历史期、以及被单独改过的那几期仍然由 [RecurrenceService]
-  /// 保护，不会被这次平移覆盖。
-  bool shiftSeriesFromOccurrence(
-    PlanEntry plan,
-    DateTime newStart, {
-    DateTime? newEnd,
-  }) {
-    final String? seriesId = plan.seriesId;
-    if (seriesId == null) {
-      return false;
-    }
-    final PlanSeries? series = _seriesRepository.findById(seriesId);
-    if (series == null) {
-      return false;
-    }
-
-    final DateTime oldDay = DateUtils.dateOnly(plan.at);
-    final DateTime newDay = DateUtils.dateOnly(newStart);
-    final int dayDelta = newDay.difference(oldDay).inDays;
-
-    RecurrenceRule rule = series.rule;
-    switch (rule.freq) {
-      case RecurrenceFreq.daily:
-        break;
-      case RecurrenceFreq.weekly:
-        final Set<int> base = rule.weekdays.isEmpty
-            ? <int>{oldDay.weekday}
-            : rule.weekdays;
-        rule = rule.copyWith(
-          weekdays: <int>{
-            for (final int weekday in base) _wrapWeekday(weekday + dayDelta),
-          },
-        );
-      case RecurrenceFreq.monthly:
-        rule = rule.copyWith(monthDay: newDay.day);
-    }
-
-    final DateTime anchor = DateUtils.dateOnly(series.startAt)
-        .add(Duration(days: dayDelta));
-    final DateTime startAt = series.allDay
-        ? anchor
-        : DateTime(
-            anchor.year,
-            anchor.month,
-            anchor.day,
-            newStart.hour,
-            newStart.minute,
-          );
-    final Duration? span = newEnd == null
-        ? series.duration
-        : newEnd.difference(newStart);
-    final DateTime? endAt = span == null || span <= Duration.zero
-        ? null
-        : startAt.add(span);
-
-    return updateRecurringSeries(
-      series.copyWith(startAt: startAt, endAt: endAt, rule: rule),
-    );
-  }
-
-  /// 把 1..7 之外的星期数绕回本周（-1 → 7，8 → 1）
-  static int _wrapWeekday(int weekday) => ((weekday - 1) % 7 + 7) % 7 + 1;
-
-  /// 归档整个系列：停止生成未来实例，历史保留
-  bool archiveSeries(String id) {
-    if (_seriesRepository.findById(id) == null) {
-      return false;
-    }
-    _recurrence.archiveSeries(id);
-    notifyListeners();
-    refreshPlanReminders();
-    return true;
-  }
-
-  /// 恢复系列：重新开始生成
-  bool restoreSeries(String id) {
-    final PlanSeries? series = _seriesRepository.findById(id);
-    if (series == null) {
-      return false;
-    }
-    _seriesRepository.update(
-      series.copyWith(archived: false, updatedAt: DateTime.now()),
-    );
-    _recurrence.ensureSeries(
-      series.copyWith(archived: false),
-      DateUtils.dateOnly(DateTime.now()),
-      DateUtils.dateOnly(
-        DateTime.now().add(
-          const Duration(days: RecurrenceService.forwardHorizonDays),
-        ),
-      ),
-    );
-    notifyListeners();
-    refreshPlanReminders();
-    return true;
-  }
-
-  /// 彻底删除系列与它的全部实例
-  bool deleteSeries(String id) {
-    if (_seriesRepository.findById(id) == null) {
-      return false;
-    }
-    _recurrence.purgeSeries(id);
-    notifyListeners();
-    refreshPlanReminders();
-    return true;
-  }
-
-  /// 补齐 [from, to] 窗口内的重复计划实例（日历翻页时调用）
-  ///
-  /// 只补缺失的，已存在的（包括已完成的）一律不动。
-  int ensurePlanInstances(DateTime from, DateTime to) {
-    final int inserted = _recurrence.ensureRange(from, to);
-    if (inserted > 0) {
-      notifyListeners();
-      refreshPlanReminders();
-    }
-    return inserted;
-  }
-
-  /// 启动时的默认补齐（近 30 天到未来 120 天）
-  int ensureDefaultPlanInstances() {
-    final int inserted = _recurrence.ensureDefault();
-    if (inserted > 0) {
-      notifyListeners();
-      refreshPlanReminders();
-    }
-    return inserted;
-  }
-
-  // ---------------------------------------------------------------------------
-  // 标签
-  // ---------------------------------------------------------------------------
-
-  /// 计划那一套标签（日历着色、计划页筛选用）
-  List<Tag> get planTags => _tagRepository.readAll(TagScope.plan);
-
-  /// 计时项那一套标签。与计划标签互不相通，同名也不算重复。
-  List<Tag> get taskTags => _tagRepository.readAll(TagScope.task);
-
-  /// 按作用域取标签
-  List<Tag> tagsOf(TagScope scope) => _tagRepository.readAll(scope);
-
-  Tag? tagById(String id) => _tagRepository.findById(id);
-
-  /// 新建标签。同一套里同名（忽略大小写）时直接返回已有的那个，不重复建；
-  /// 计划和计时项各有一套，两边可以各有一个「工作」。
-  Tag? addTag(String name, {int? color, TagScope scope = TagScope.plan}) {
-    final String trimmed = name.trim();
-    if (trimmed.isEmpty) {
-      return null;
-    }
-    final Tag? existing = _tagRepository.findByName(trimmed, scope);
-    if (existing != null) {
-      return existing;
-    }
-    final List<Tag> all = _tagRepository.readAll(scope);
-    final Tag tag = Tag(
-      id: randomId('tag'),
-      name: trimmed,
-      color:
-          color ??
-          Tag.defaultColors[all.length % Tag.defaultColors.length],
-      createdAt: DateTime.now(),
-      scope: scope,
-      sortOrder: all.isEmpty ? 0 : all.last.sortOrder + 1,
-    );
-    _tagRepository.insert(tag);
-    notifyListeners();
-    return tag;
-  }
-
-  bool updateTag(String id, {String? name, int? color}) {
-    final Tag? tag = _tagRepository.findById(id);
-    if (tag == null) {
-      return false;
-    }
-    final String? trimmed = name?.trim();
-    if (trimmed != null && trimmed.isEmpty) {
-      return false;
-    }
-    if (trimmed != null) {
-      final Tag? clash = _tagRepository.findByName(trimmed, tag.scope);
-      if (clash != null && clash.id != id) {
-        return false;
-      }
-    }
-    _tagRepository.update(tag.copyWith(name: trimmed, color: color));
-    notifyListeners();
-    return true;
-  }
-
-  /// 删除标签：只摘掉关联，计划与计时项一条都不删
-  bool deleteTag(String id) {
-    final Tag? tag = _tagRepository.findById(id);
-    if (tag == null || !_tagRepository.delete(id)) {
-      return false;
-    }
-    for (final TaskItem task in _taskRepository.readAll()) {
-      if (task.tagIds.contains(id)) {
-        _taskRepository.update(
-          task.copyWith(
-            tagIds: task.tagIds.where((String tagId) => tagId != id).toList(),
-          ),
-        );
-      }
-    }
-    for (final PlanEntry plan in _planRepository.readAll()) {
-      if (plan.tagIds.contains(id)) {
-        _planRepository.update(
-          plan.copyWith(
-            tagIds: plan.tagIds.where((String tagId) => tagId != id).toList(),
-          ),
-        );
-      }
-    }
-    notifyListeners();
-    refreshPlanReminders();
-    return true;
-  }
-
-  /// 按查询条件取计划（普通列表、搜索结果与归档列表共用）
-  List<PlanEntry> queryPlans(PlanQuery query) =>
-      query.apply(_planRepository.readAll());
-
-  /// 设置某个任务的标签集合
-  bool setTaskTags(String taskId, List<String> tagIds) {
-    final TaskItem? task = _taskRepository.findById(taskId);
-    if (task == null) {
-      return false;
-    }
-    _taskRepository.update(task.copyWith(tagIds: List<String>.of(tagIds)));
-    notifyListeners();
-    return true;
-  }
-
-  // ---------------------------------------------------------------------------
-  // 任务的搜索 / 筛选 / 排序 / 归档
-  // ---------------------------------------------------------------------------
-
-  /// 按查询条件取任务（普通列表与归档列表共用）
-  List<TaskItem> queryTasks(TaskQuery query) =>
-      query.apply(_taskRepository.readAll());
-
-  /// 已归档任务
-  List<TaskItem> get archivedTasks => _taskRepository
-      .readAll()
-      .where((TaskItem task) => task.archived)
-      .toList(growable: false);
-
-  /// 归档 / 取消归档。不改完成状态、不删计时记录。
-  bool setTaskArchived(String id, bool archived) {
-    final TaskItem? task = _taskRepository.findById(id);
-    if (task == null) {
-      return false;
-    }
-    _taskRepository.update(task.copyWith(archived: archived));
-    notifyListeners();
-    return true;
-  }
-
-  /// 批量归档
-  int archiveTasks(Iterable<String> ids) {
-    int count = 0;
-    for (final String id in ids) {
-      final TaskItem? task = _taskRepository.findById(id);
-      if (task == null || task.archived) {
-        continue;
-      }
-      _taskRepository.update(task.copyWith(archived: true));
-      count++;
-    }
-    if (count > 0) {
-      notifyListeners();
-    }
-    return count;
-  }
-
-  /// 记一次「真正使用」：启动计时、完成一次专注时调用。
-  ///
-  /// 刻意不在打开列表时调用——否则「最近使用」会退化成「最近打开」。
-  void touchTask(String id, {DateTime? at}) {
-    final TaskItem? task = _taskRepository.findById(id);
-    if (task == null) {
-      return;
-    }
-    _taskRepository.update(task.copyWith(lastUsedAt: at ?? DateTime.now()));
-    // 不 notify：排序变化由页面下次刷新自然体现，避免计时开始瞬间整页重建
-  }
-
-  // ---------------------------------------------------------------------------
-  // 计时模板
-  // ---------------------------------------------------------------------------
-
-  List<TimerTemplate> get timerTemplates => _templateRepository.readAll();
-
-  TimerTemplate? templateById(String id) => _templateRepository.findById(id);
-
-  /// 新建个人模板
-  TimerTemplate? addTimerTemplate({
-    required String name,
-    required TaskTimerConfig config,
-  }) {
-    final String trimmed = name.trim();
-    if (trimmed.isEmpty) {
-      return null;
-    }
-    final List<TimerTemplate> all = _templateRepository.readAll();
-    final TimerTemplate template = TimerTemplate(
-      id: randomId('template'),
-      name: trimmed,
-      config: config.normalized(),
-      createdAt: DateTime.now(),
-      sortOrder: all.isEmpty ? 0 : all.last.sortOrder + 1,
-    );
-    _templateRepository.insert(template);
-    notifyListeners();
-    return template;
-  }
-
-  bool updateTimerTemplate(String id, {String? name, TaskTimerConfig? config}) {
-    final TimerTemplate? template = _templateRepository.findById(id);
-    if (template == null) {
-      return false;
-    }
-    final String? trimmed = name?.trim();
-    if (trimmed != null && trimmed.isEmpty) {
-      return false;
-    }
-    _templateRepository.update(
-      template.copyWith(name: trimmed, config: config?.normalized()),
-    );
-    notifyListeners();
-    return true;
-  }
-
-  /// 删除模板。内置模板不可删（它们是可以被改参数的「能力」）。
-  bool deleteTimerTemplate(String id) {
-    final bool removed = _templateRepository.delete(id);
-    if (removed) {
-      notifyListeners();
-    }
-    return removed;
   }
 
   // ---------------------------------------------------------------------------
@@ -1672,6 +2334,7 @@ class AppState extends ChangeNotifier {
     if (service == null) {
       throw StateError('数据管理不可用');
     }
+    await _goalSaveChain;
     await service.apply(document);
     // 备份里有没有「用户自己的」计时项决定还需不需要引导：
     // 恢复到一份空备份 / 只有示例的备份，就跟刚装好一样把引导放出来。
@@ -1760,6 +2423,19 @@ class AppState extends ChangeNotifier {
     );
     notifyListeners();
   }
+
+  /// Saves unparsed text verbatim; this path never creates a plan or reminder.
+  Future<bool> saveRawIntakeToInbox(String raw) async {
+    final repo = _noteRepository;
+    if (raw.trim().isEmpty || repo is! SqliteNoteRepository) return false;
+    await repo.insertCommitted(
+      InboxNote(id: randomId('note'), content: raw, createdAt: DateTime.now()),
+    );
+    notifyListeners();
+    return true;
+  }
+
+  InboxNote? noteById(String id) => _noteRepository.findById(id);
 
   /// 删除一条记录，返回被删除的对象以便「撤销」
   InboxNote? removeNote(String id) {

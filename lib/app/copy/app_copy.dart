@@ -980,9 +980,6 @@ abstract class AppCopy {
 
   String get plansCalendarExpand;
 
-  /// 计划页页头的日历入口：点开是全屏月 / 周视图
-  String get plansOpenCalendar;
-
   String get plansCalendarCollapse;
 
   String get plansPrevMonth;
@@ -990,256 +987,6 @@ abstract class AppCopy {
   String get plansNextMonth;
 
   String get plansCalendarToday;
-
-  // ---------------------------------------------------------------------------
-  // V1.1.0：计划日历（月 / 周视图、未安排、重复、提醒）
-  //
-  // 这一段给的是默认实现：月历与周视图的元素极其密集，逐条在两种风格里
-  // 重写一遍只会让文案越写越散。风格差异留在最能被用户读到的那几句上
-  // （空状态、确认框、提示条），由子类按需覆盖。
-  // ---------------------------------------------------------------------------
-
-  /// 视图切换：月
-  String get plansViewMonth => '月';
-
-  /// 视图切换：周
-  String get plansViewWeek => '周';
-
-  /// 视图切换：三天
-  String get plansViewThreeDay => '三天';
-
-  String get plansPrevThreeDay => '前三天';
-
-  String get plansNextThreeDay => '后三天';
-
-  String get plansPrevWeek => '上一周';
-
-  String get plansNextWeek => '下一周';
-
-  String get plansThisWeek => '本周';
-
-  /// 9月1日 - 9月7日
-  String plansWeekRange(String from, String to) => '$from - $to';
-
-  /// 格子里放不下时提示还剩几项
-  String plansMoreCount(int count) => '还有 $count 项';
-
-  /// 全天任务的标记
-  String get plansAllDayLabel => '全天';
-
-  /// 未安排任务区标题
-  String get plansUnscheduledTitle => '未安排';
-
-  /// 未安排任务区为空
-  String get plansUnscheduledEmpty => '没有待安排的任务。';
-
-  /// 未安排任务区的操作提示
-  String get plansUnscheduledHint => '拖到日历上即可安排时间';
-
-  /// 已安排到日历
-  String get plansScheduledToast => '已安排到日历';
-
-  /// 已改期
-  String plansMovedToast(String day) => '已移到 $day';
-
-  String get plansArchiveAction => '归档';
-
-  String get plansRestoreAction => '移出归档';
-
-  String get plansArchivedToast => '已归档';
-
-  String get plansRestoredToast => '已恢复';
-
-  /// 归档列表标题
-  String get plansArchivedTitle => '已归档的计划';
-
-  /// 归档视图的说明：归档不是删除
-  String get plansArchiveHint => '归档只是从日历和列表里收起来，计划本身和历史都在。';
-
-  /// 搜索结果标题：给出条数，空搜索时用不到
-  String plansSearchResultTitle(int count) => '搜到 $count 条计划';
-
-  /// 计划页搜索框的占位文字：这里搜的是计划，不是计时项
-  String get plansSearchHint => '搜索计划';
-
-  /// 计划列表的空状态
-  String get plansFilterEmptyTitle => '没有符合条件的计划';
-
-  String get plansFilterEmptyMessage => '换个关键词，或者去掉几个筛选条件。';
-
-  String get plansArchivedEmpty => '没有归档的计划';
-
-  String get plansTagLabel => '标签';
-
-  String get planSheetTagsHint => '给这条计划打个标签，日历上会按标签着色';
-
-  // ---- 重复计划的「本次 / 系列」确认 ----
-
-  String get recurringScopeTitle => '这是重复计划';
-
-  String get recurringScopeSingle => '仅本次';
-
-  String get recurringScopeSeries => '整个系列';
-
-  /// 说明两个选项各改了什么
-  String get recurringScopeMessage =>
-      '仅本次只改这一天，其他日期不受影响；整个系列会改成之后每次都用这个时间（日期仍按重复规则）。';
-
-  // ---- 计划编辑器的新增行 ----
-
-  String get planSheetAllDayLabel => '全天';
-
-  String get planSheetEndLabel => '结束';
-
-  String get planSheetNoEnd => '不设结束';
-
-  String get planSheetRepeatLabel => '重复';
-
-  /// 重复的结束日期（只在选了重复之后出现）
-  String get planSheetRepeatUntilLabel => '重复结束';
-
-  String get planSheetRemindLabel => '提醒';
-
-  String get planSheetRepeatNone => '不重复';
-
-  String get planSheetRepeatDaily => '每天';
-
-  String get planSheetRepeatWeekly => '每周';
-
-  String get planSheetRepeatMonthly => '每月';
-
-  String planSheetRepeatEvery(int step, String unit) => '每 $step $unit';
-
-  /// 重复摘要里的单位
-  String get repeatUnitDay => '天';
-
-  String get repeatUnitWeek => '周';
-
-  String get repeatUnitMonth => '个月';
-
-  String get planSheetRemindNone => '不提醒';
-
-  String planSheetRemindLead(int minutes) => '提前 $minutes 分钟';
-
-  String get planSheetRemindDue => '到期提醒';
-
-  /// 「提前」与「到期」两个开关都开着时的摘要
-  String get planSheetRemindBoth => '提前 + 到期';
-
-  /// 自定义重复 / 提前量的输入框标题
-  String get planSheetCustomTitle => '自定义';
-
-  /// 数字输入框的说明
-  String get planSheetCustomHint => '输入一个正整数';
-
-  String get planSheetCustomInvalid => '请输入有效的数字';
-
-  // ---------------------------------------------------------------------------
-  // V1.1.0：标签、搜索、筛选、排序、归档与计时模板
-  // ---------------------------------------------------------------------------
-
-  String get tasksSearchHint => '搜索计时项';
-
-  /// 筛选行里的「全部」
-  String get tasksFilterAll => '全部';
-
-  /// 只看没有标签的
-  String get tasksFilterUntagged => '未打标签';
-
-  /// 搜索 / 筛选后没有结果（与「一条都没有」区分开）
-  String get tasksFilterEmptyTitle => '没有符合条件的计时项';
-
-  String get tasksFilterEmptyMessage => '换个关键词，或者去掉几个筛选条件。';
-
-  String get tasksFilterClear => '清除筛选';
-
-  String get tasksSortTitle => '排序';
-
-  String get tasksSortCreated => '创建时间';
-
-  String get tasksSortName => '名称';
-
-  String get tasksSortLastUsed => '最近使用';
-
-  String get tasksSortAscending => '正序';
-
-  String get tasksSortDescending => '倒序';
-
-  // ---- 标签 ----
-
-  String get tagManageTitle => '标签管理';
-
-  String get tagAdd => '新建标签';
-
-  String get tagNameHint => '标签名';
-
-  String get tagColorLabel => '颜色';
-
-  String get tagEmpty => '还没有标签，新建一个试试';
-
-  String get tagDeleteTitle => '删除标签';
-
-  /// 必须说清「删标签不删任务」
-  String get tagDeleteMessage => '只删掉这个标签，任务本身不会删，只是不再带它。';
-
-  String get tagSelectHint => '给这个计时项打几个标签';
-
-  String get tagCreatedToast => '标签已创建';
-
-  String get tagDeletedToast => '标签已删除';
-
-  /// 卡片上展示标签时的无障碍前缀
-  String get tagLabelPrefix => '标签';
-
-  // ---- 归档 ----
-
-  String get tasksArchiveAction => '归档';
-
-  String get tasksRestoreAction => '恢复';
-
-  String get tasksArchivedTitle => '已归档的计时项';
-
-  String get tasksArchivedEmpty => '没有归档的计时项';
-
-  /// 讲清归档不删记录、不影响统计
-  String get tasksArchiveHint => '归档只是把它从列表里收起来，计时记录和统计都不受影响。';
-
-  String get tasksArchivedToast => '已归档';
-
-  String get tasksRestoredToast => '已恢复';
-
-  // ---- 计时模板 ----
-
-  String get templateSectionTitle => '计时模板';
-
-  String get templatePickHint => '点一下套用这套参数';
-
-  String get templateManage => '管理';
-
-  String get templatePageTitle => '计时模板';
-
-  String get templatePageSubtitle => '常用的参数配一次，之后一键套用';
-
-  String get templateAdd => '新建模板';
-
-  String get templateNameHint => '模板名';
-
-  String get templateSaveFromTask => '存为模板';
-
-  String get templateDeleteTitle => '删除模板';
-
-  String get templateDeleteMessage => '删掉这个模板，已经用它开始的计时不受影响。';
-
-  String get templateBuiltinBadge => '内置';
-
-  String get templateCreatedToast => '模板已保存';
-
-  String get templateUpdatedToast => '模板已更新';
-
-  String get templateDeletedToast => '模板已删除';
-
-  /// 内置模板不允许删除时的提示
-  String get templateBuiltinLocked => '内置模板不能删除，可以改参数';
 
   // ---------------------------------------------------------------------------
   // 关键提示（固定文案，不参与风格切换）
@@ -1272,6 +1019,8 @@ abstract class AppCopy {
 
   /// 导入写入失败（事务已回滚）
   String get errorBackupImportFailed => '导入失败，本机原有数据没有被修改。';
+  String get backupCommittedRefreshFailed =>
+      '备份数据已写入，但界面未完全刷新。请重新打开软件再核对，不要重复导入。';
 
   // ---------------------------------------------------------------------------
   // V1.0.0：通知栏计时与桌面小组件
@@ -1308,29 +1057,6 @@ abstract class AppCopy {
 
   /// 倒计时还剩多久
   String notifRemaining(String time);
-
-  // ---- 计时结束 / 计划提醒（V1.1.0）----
-
-  /// 计时结束时没有关联任务时的标题（倒计时）
-  String get notifCountdownTitleFallback;
-
-  /// 计时结束时没有关联任务时的标题（番茄钟）
-  String get notifPomodoroTitleFallback;
-
-  /// 倒计时结束
-  String get notifCountdownFinished;
-
-  /// 番茄钟工作阶段结束
-  String get notifWorkPhaseFinished;
-
-  /// 番茄钟休息结束
-  String get notifBreakFinished;
-
-  /// 计划开始前提醒
-  String planReminderLead(String minutes);
-
-  /// 计划到期提醒
-  String get planReminderDue;
 
   // ---- 桌面小组件 ----
 
@@ -1462,9 +1188,6 @@ abstract class AppCopy {
   String get firstSyncRemoteBody;
   String get firstSyncMerge;
   String get firstSyncUploadFirst;
-
-  /// 首次同步需要用户拍板时，工具栏快捷入口给的指引
-  String get syncFirstSyncHint;
   String syncSummary(int added, int updated, int deleted, int conflicts);
   String get conflictsTitle;
   String get conflictEmpty;

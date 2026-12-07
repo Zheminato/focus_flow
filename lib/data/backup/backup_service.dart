@@ -1,26 +1,24 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../../app/branding/app_branding.dart';
+import '../../features/date_events/r2/date_event_repository.dart';
+import '../../features/search/r2/search_history_store.dart';
 import '../../features/timer/data/timer_state_store.dart';
 import '../../shared/models/focus_session.dart';
 import '../../shared/models/inbox_note.dart';
 import '../../shared/models/plan_entry.dart';
-import '../../shared/models/plan_series.dart';
 import '../../shared/models/task_item.dart';
-import '../../shared/models/tag.dart';
 import '../../shared/models/timer_group.dart';
-import '../../shared/models/timer_template.dart';
 import '../database/database_schema.dart';
 import '../database/focus_flow_database.dart';
 import '../database/legacy_migration.dart';
 import '../repositories/sqlite_focus_session_repository.dart';
 import '../repositories/sqlite_note_repository.dart';
 import '../repositories/sqlite_plan_repository.dart';
-import '../repositories/sqlite_plan_series_repository.dart';
-import '../repositories/sqlite_tag_repository.dart';
 import '../repositories/sqlite_task_repository.dart';
 import '../repositories/sqlite_timer_group_repository.dart';
-import '../repositories/sqlite_timer_template_repository.dart';
 import '../sync/sync_change_log.dart';
 import 'backup_format.dart';
 
@@ -44,9 +42,8 @@ class BackupService {
     required this.groups,
     required this.sessions,
     required this.timerStore,
-    this.tags,
-    this.templates,
-    this.series,
+    this.r2 = false,
+    this.writeRestorePreferences,
   });
 
   final FocusFlowDatabase database;
@@ -56,16 +53,12 @@ class BackupService {
   final SqliteTimerGroupRepository groups;
   final SqliteFocusSessionRepository sessions;
   final TimerStateStore timerStore;
-
-  /// V1.1.0 新增的三块。给成可选是为了让旧测试与「只有基础数据」的
-  /// 调用方不用改；正式启动时 `main()` 一定会传。
-  final SqliteTagRepository? tags;
-  final SqliteTimerTemplateRepository? templates;
-  final SqlitePlanSeriesRepository? series;
+  final bool r2;
+  final Future<void> Function(Transaction, Map<String, Object?>)?
+  writeRestorePreferences;
 
   /// 读当前活动计时（设置页导出时用来判断有没有「正在跑」的计时）
   Future<Map<String, Object?>?> readActiveTimer() => timerStore.read();
-
 
   /// 攒一份备份。
   ///
@@ -80,7 +73,9 @@ class BackupService {
     // 也不会出现「备份里有、库里没有」的错觉。
     await _flushAll();
     return BackupDocument(
-      formatVersion: BackupCodec.formatVersion,
+      formatVersion: r2
+          ? BackupCodec.r2FormatVersion
+          : BackupCodec.formatVersion,
       schemaVersion: kDatabaseVersion,
       appVersion: AppBranding.fullVersion,
       exportedAt: now ?? DateTime.now(),
@@ -89,15 +84,9 @@ class BackupService {
       notes: notes.readAll(),
       groups: groups.readAll(),
       sessions: sessions.readAll(),
-      tags: tags?.readAllScopes() ?? const <Tag>[],
-      templates: templates?.readAll() ?? const <TimerTemplate>[],
-      series: series?.readAll() ?? const <PlanSeries>[],
-      skippedOccurrences: <String, Set<String>>{
-        if (series != null)
-          for (final PlanSeries item in series!.readAll())
-            if (series!.skippedKeys(item.id).isNotEmpty)
-              item.id: series!.skippedKeys(item.id),
-      },
+      dateEvents: r2
+          ? await R2DateEventRepository(database.db).list(archived: null)
+          : const [],
       preferences: preferences,
       timer: activeTimer,
     );
@@ -109,33 +98,27 @@ class BackupService {
   /// 抛异常时数据库事务自动回滚，随后把内存镜像重读一遍，保证内存与库一致。
   Future<void> apply(BackupDocument document) async {
     await _flushAll();
-    final List<Map<String, Object?>> previousSync = await database.db.query(
-      'sync_entities',
-    );
+    final restoreR2 = document.formatVersion == BackupCodec.r2FormatVersion;
+    if (restoreR2 && !r2)
+      throw const BackupException(BackupProblem.incompatible);
     try {
       await database.db.transaction((Transaction txn) async {
-        // 顺序：被引用的表先写（标签 → 任务 → 计时集；系列 → 计划），删的时候反过来
-        final SqliteTagRepository? tagRepo = tags;
-        if (tagRepo != null) {
-          await tagRepo.replaceAllIn(txn, document.tags);
-        }
-        await tasks.replaceAllIn(txn, document.tasks);
+        // 顺序：被引用的表先写（计时项 → 计时集），删的时候反过来
+        final previousSync = await txn.query('sync_entities');
+        await tasks.replaceAllIn(
+          txn,
+          document.tasks,
+          preserveSyncRevisions: r2,
+        );
         await groups.replaceAllIn(txn, document.groups);
-        final SqlitePlanSeriesRepository? seriesRepo = series;
-        if (seriesRepo != null) {
-          await seriesRepo.replaceAllIn(
-            txn,
-            document.series,
-            skipped: document.skippedOccurrences,
-          );
-        }
         await plans.replaceAllIn(txn, document.plans);
         await notes.replaceAllIn(txn, document.notes);
         await sessions.replaceAllIn(txn, document.sessions);
-        final SqliteTimerTemplateRepository? templateRepo = templates;
-        if (templateRepo != null) {
-          await templateRepo.replaceAllIn(txn, document.templates);
+        if (restoreR2) {
+          await R2DateEventRepository.restoreBackupIn(txn, document.dateEvents);
         }
+        if (r2) await _replaceSqliteTimer(txn, document.timer);
+        await writeRestorePreferences?.call(txn, document.preferences);
 
         // 整体替换中消失的旧记录保留为墓碑，避免下次同步又把它们带回来。
         final Set<String> importedKeys = <String>{
@@ -144,8 +127,10 @@ class BackupService {
           for (final InboxNote e in document.notes) 'notes:${e.id}',
           for (final TimerGroup e in document.groups) 'groups:${e.id}',
           for (final FocusSession e in document.sessions) 'sessions:${e.id}',
+          for (final e in document.dateEvents) 'dateEvents:${e.id}',
         };
         for (final Map<String, Object?> old in previousSync) {
+          if (!restoreR2 && old['entity'] == 'dateEvents') continue;
           final String key = '${old['entity']}:${old['id']}';
           if (importedKeys.contains(key)) continue;
           await txn.insert('sync_entities', <String, Object?>{
@@ -161,22 +146,14 @@ class BackupService {
 
         // 迁移与播种标记：导入完成后既不该再迁移旧偏好，也不该再塞示例数据。
         // 只更新值，不删 key。
-        await txn.insert(
-          'app_kv',
-          <String, Object?>{
-            'key': DatabaseKeys.legacyMigrated,
-            'value': LegacyDataMigration.markerValue,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-        await txn.insert(
-          'app_kv',
-          <String, Object?>{
-            'key': DatabaseKeys.seeded,
-            'value': '1',
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        await txn.insert('app_kv', <String, Object?>{
+          'key': DatabaseKeys.legacyMigrated,
+          'value': LegacyDataMigration.markerValue,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        await txn.insert('app_kv', <String, Object?>{
+          'key': DatabaseKeys.seeded,
+          'value': '1',
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       });
     } catch (_) {
       // 事务已回滚：把内存镜像拉回库里的真实状态，避免界面显示导入了一半的数据
@@ -185,13 +162,19 @@ class BackupService {
     }
 
     // 活动计时：备份里没有就清掉，有就按暂停态恢复（不接着跑）
-    final Map<String, Object?>? timer = document.timer;
-    if (timer == null) {
-      await timerStore.clear();
-    } else {
-      await timerStore.write(_asPaused(timer));
+    try {
+      final Map<String, Object?>? timer = document.timer;
+      if (!r2) {
+        if (timer == null) {
+          await timerStore.clear();
+        } else {
+          await timerStore.write(_asPaused(timer));
+        }
+      }
+      await _reloadAll();
+    } catch (_, trace) {
+      Error.throwWithStackTrace(const BackupRestoreCommittedException(), trace);
     }
-    await _reloadAll();
   }
 
   /// 清除全部业务数据（保留外观偏好、表结构、迁移与播种标记）。
@@ -218,19 +201,23 @@ class BackupService {
       // 子表先删，父表后删（外键约束已开）
       await txn.delete('task_timer_configs');
       await txn.delete('timer_group_items');
-      await txn.delete('task_tags');
       await txn.delete('tasks');
       await txn.delete('timer_groups');
-      await txn.delete('plan_exceptions');
-      await txn.delete('plan_series');
       await txn.delete('plans');
       await txn.delete('inbox_notes');
       await txn.delete('focus_sessions');
-      await txn.delete('tags');
-      await txn.delete('timer_templates');
+      if (r2) {
+        await R2DateEventRepository.restoreBackupIn(txn, const []);
+        await _replaceSqliteTimer(txn, null);
+        await txn.delete(
+          'app_kv',
+          where: 'key = ?',
+          whereArgs: [SearchHistoryStore.storageKey],
+        );
+      }
     });
     // 活动计时也是「当前数据」，一起清掉；app_kv 里的迁移 / 播种标记保持不动
-    await timerStore.clear();
+    if (!r2) await timerStore.clear();
     await _reloadAll();
   }
 
@@ -242,9 +229,6 @@ class BackupService {
       'notes': await database.countRows('inbox_notes'),
       'groups': await database.countRows('timer_groups'),
       'sessions': await database.countRows('focus_sessions'),
-      'tags': await database.countRows('tags'),
-      'templates': await database.countRows('timer_templates'),
-      'series': await database.countRows('plan_series'),
     };
   }
 
@@ -255,9 +239,6 @@ class BackupService {
       notes.flush(),
       groups.flush(),
       sessions.flush(),
-      if (tags != null) tags!.flush(),
-      if (templates != null) templates!.flush(),
-      if (series != null) series!.flush(),
     ]);
   }
 
@@ -267,9 +248,6 @@ class BackupService {
     await notes.reload();
     await groups.reload();
     await sessions.reload();
-    await tags?.reload();
-    await templates?.reload();
-    await series?.reload();
   }
 
   /// 把一份计时状态冻结成暂停态。
@@ -278,6 +256,24 @@ class BackupService {
   /// 另一台设备上，会把中间空白的时间也算成专注。写备份时计时控制器已经
   /// 先冻过一次（见 `TimerController.exportPausedSnapshot`），这里在导入侧
   /// 再兜一次——备份文件是可以被手改的。
+  static Future<void> _replaceSqliteTimer(
+    Transaction tx,
+    Map<String, Object?>? timer,
+  ) async {
+    if (timer == null) {
+      await tx.delete(
+        'app_kv',
+        where: 'key = ?',
+        whereArgs: [DatabaseKeys.activeTimer],
+      );
+    } else {
+      await tx.insert('app_kv', {
+        'key': DatabaseKeys.activeTimer,
+        'value': jsonEncode(_asPaused(timer)),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
   static Map<String, Object?> _asPaused(Map<String, Object?> state) {
     final Map<String, Object?> copy = Map<String, Object?>.of(state);
     copy['status'] = 'paused';

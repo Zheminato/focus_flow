@@ -42,8 +42,14 @@ class SyncEntity {
     final DateTime? at = raw['updatedAt'] is String
         ? DateTime.tryParse(raw['updatedAt'] as String)
         : null;
-    if (kind == null || kind.isEmpty || id == null || id.isEmpty ||
-        rev == null || rev < 1 || at == null || raw['deleted'] is! bool) {
+    if (kind == null ||
+        kind.isEmpty ||
+        id == null ||
+        id.isEmpty ||
+        rev == null ||
+        rev < 1 ||
+        at == null ||
+        raw['deleted'] is! bool) {
       return null;
     }
     final Object? payload = raw['payload'];
@@ -74,6 +80,7 @@ class SyncSnapshot {
     required this.exportedAt,
     required this.entities,
     this.preferences = const <String, Object?>{},
+    this.wireVersion = 1,
   });
 
   final String deviceId;
@@ -82,10 +89,11 @@ class SyncSnapshot {
   final DateTime exportedAt;
   final List<SyncEntity> entities;
   final Map<String, Object?> preferences;
+  final int wireVersion;
 
   Map<String, Object?> _baseJson() => <String, Object?>{
     'format': 'focusflow.sync',
-    'formatVersion': 1,
+    'formatVersion': wireVersion,
     'schemaVersion': kDatabaseVersion,
     'deviceId': deviceId,
     'deviceName': deviceName,
@@ -105,7 +113,7 @@ class SyncSnapshot {
 
   String encode() => const JsonEncoder.withIndent('  ').convert(toJson());
 
-  static SyncSnapshot decode(String raw) {
+  static SyncSnapshot decode(String raw, {int expectedWireVersion = 1}) {
     final Object? value;
     try {
       value = jsonDecode(raw);
@@ -115,7 +123,9 @@ class SyncSnapshot {
     if (value is! Map || value['format'] != 'focusflow.sync') {
       throw const FormatException('不是 FocusFlow 同步快照');
     }
-    if (value['formatVersion'] != 1 || value['schemaVersion'] is! int ||
+    if ((expectedWireVersion != 1 && expectedWireVersion != 2) ||
+        value['formatVersion'] != expectedWireVersion ||
+        value['schemaVersion'] is! int ||
         (value['schemaVersion'] as int) > kDatabaseVersion) {
       throw const FormatException('快照版本不兼容');
     }
@@ -124,10 +134,15 @@ class SyncSnapshot {
     final DateTime? at = value['exportedAt'] is String
         ? DateTime.tryParse(value['exportedAt'] as String)
         : null;
-    if (deviceId == null || deviceId.isEmpty || sequence == null || sequence < 1 || at == null) {
+    if (deviceId == null ||
+        deviceId.isEmpty ||
+        sequence == null ||
+        sequence < 1 ||
+        at == null) {
       throw const FormatException('快照头部不完整');
     }
-    if (value['entities'] is! List) throw const FormatException('entities 不是数组');
+    if (value['entities'] is! List)
+      throw const FormatException('entities 不是数组');
     final List<SyncEntity> entities = <SyncEntity>[];
     final Set<String> keys = <String>{};
     for (final Object? item in value['entities'] as List) {
@@ -142,11 +157,15 @@ class SyncSnapshot {
       (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
     );
     final String? expected = copy.remove('checksum') as String?;
-    final String actual = sha256.convert(utf8.encode(jsonEncode(copy))).toString();
-    if (expected != null && expected != actual) {
+    final String actual = sha256
+        .convert(utf8.encode(jsonEncode(copy)))
+        .toString();
+    if ((expectedWireVersion == 2 && expected == null) ||
+        (expected != null && expected != actual)) {
       throw const FormatException('快照校验值不匹配');
     }
     return SyncSnapshot(
+      wireVersion: expectedWireVersion,
       deviceId: deviceId,
       deviceName: value['deviceName'] as String? ?? deviceId,
       sequence: sequence,

@@ -126,7 +126,7 @@ const Map<String, String> _minimalBaseline = <String, String>{
     'quadrantsLaw': '艾森豪威尔法则',
     'quadrantName(0)': '重要且紧急',
     'quadrantName(1)': '重要但不紧急',
-    'quadrantName(2)': '不重要但紧急',
+    'quadrantName(2)': '紧急但不重要',
     'quadrantName(3)': '不重要且不紧急',
     'quadrantCaption(0)': '马上做',
     'quadrantCaption(1)': '计划做',

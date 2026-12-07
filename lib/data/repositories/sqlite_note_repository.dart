@@ -22,9 +22,7 @@ class SqliteNoteRepository implements NoteRepository {
     return SqliteNoteRepository._(database, notes);
   }
 
-  static Future<List<Map<String, Object?>>> _query(
-    FocusFlowDatabase database,
-  ) {
+  static Future<List<Map<String, Object?>>> _query(FocusFlowDatabase database) {
     return database.db.query('inbox_notes', orderBy: 'created_at DESC');
   }
 
@@ -48,19 +46,21 @@ class SqliteNoteRepository implements NoteRepository {
   @override
   void insert(InboxNote note) {
     _notes.add(note);
-    _writes.add(() => _database.db.transaction((Transaction txn) async {
-      await txn.insert(
-        'inbox_notes',
-        _toRow(note),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      await SyncChangeLog.upsert(
-        txn,
-        entity: 'notes',
-        id: note.id,
-        payload: note.toJson(),
-      );
-    }));
+    _writes.add(
+      () => _database.db.transaction((Transaction txn) async {
+        await txn.insert(
+          'inbox_notes',
+          _toRow(note),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        await SyncChangeLog.upsert(
+          txn,
+          entity: 'notes',
+          id: note.id,
+          payload: note.toJson(),
+        );
+      }),
+    );
   }
 
   @override
@@ -70,20 +70,22 @@ class SqliteNoteRepository implements NoteRepository {
       return;
     }
     _notes[index] = note;
-    _writes.add(() => _database.db.transaction((Transaction txn) async {
-      await txn.update(
-        'inbox_notes',
-        _toRow(note),
-        where: 'id = ?',
-        whereArgs: <Object?>[note.id],
-      );
-      await SyncChangeLog.upsert(
-        txn,
-        entity: 'notes',
-        id: note.id,
-        payload: note.toJson(),
-      );
-    }));
+    _writes.add(
+      () => _database.db.transaction((Transaction txn) async {
+        await txn.update(
+          'inbox_notes',
+          _toRow(note),
+          where: 'id = ?',
+          whereArgs: <Object?>[note.id],
+        );
+        await SyncChangeLog.upsert(
+          txn,
+          entity: 'notes',
+          id: note.id,
+          payload: note.toJson(),
+        );
+      }),
+    );
   }
 
   @override
@@ -93,15 +95,48 @@ class SqliteNoteRepository implements NoteRepository {
       return false;
     }
     _notes.removeAt(index);
-    _writes.add(() => _database.db.transaction((Transaction txn) async {
-      await txn.delete(
-        'inbox_notes',
-        where: 'id = ?',
-        whereArgs: <Object?>[id],
-      );
-      await SyncChangeLog.delete(txn, entity: 'notes', id: id);
-    }));
+    _writes.add(
+      () => _database.db.transaction((Transaction txn) async {
+        await txn.delete(
+          'inbox_notes',
+          where: 'id = ?',
+          whereArgs: <Object?>[id],
+        );
+        await SyncChangeLog.delete(txn, entity: 'notes', id: id);
+      }),
+    );
     return true;
+  }
+
+  Future<void> insertCommitted(InboxNote note) => _writes.submit(() async {
+    await _database.db.transaction((tx) async {
+      await tx.insert(
+        'inbox_notes',
+        _toRow(note),
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+      await SyncChangeLog.upsert(
+        tx,
+        entity: 'notes',
+        id: note.id,
+        payload: note.toJson(),
+      );
+    });
+    if (findById(note.id) == null) _notes.add(note);
+  });
+
+  bool usesDatabase(FocusFlowDatabase db) => identical(_database, db);
+
+  Future<T> enqueuePromotion<T>(Future<T> Function() operation) =>
+      _writes.submit(operation);
+
+  void publishPromotedNote(InboxNote original) {
+    final index = _notes.indexWhere((note) => note == original);
+    if (index >= 0) _notes.removeAt(index);
+  }
+
+  void publishRestoredNote(InboxNote note) {
+    if (findById(note.id) == null) _notes.add(note);
   }
 
   Future<void> flush() => _writes.flush();
@@ -149,7 +184,10 @@ class SqliteNoteRepository implements NoteRepository {
     final Object? id = row['id'];
     final Object? content = row['content'];
     final Object? createdAt = row['created_at'];
-    if (id is! String || id.isEmpty || content is! String || createdAt is! int) {
+    if (id is! String ||
+        id.isEmpty ||
+        content is! String ||
+        createdAt is! int) {
       return null;
     }
     return InboxNote(

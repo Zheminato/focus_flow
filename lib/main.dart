@@ -1,9 +1,28 @@
+import 'features/quick_record/r2/desktop_quick_record.dart';
+import 'features/quick_record/r2/desktop_window_lifecycle.dart';
+import 'features/reminders/r2/reminder_runner.dart';
+import 'features/reminders/r2/notice_ledger.dart';
+
+import 'dart:io';
+
+import 'data/r2/data_baseline.dart';
+import 'features/date_events/r2/date_event_repository.dart';
+import 'features/search/r2/search_history_store.dart';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+import 'app/preview_startup_failure.dart';
+import 'data/database/preview_preferences_store.dart';
 
 import 'app/app.dart';
+import 'app/r2_preview_profile.dart';
 import 'app/branding/launcher_brand.dart';
+import 'app/navigation/desktop_app_control.dart';
 import 'app/copy/copy_provider.dart';
 import 'app/state/app_state.dart';
+import 'app/state/appearance_backup.dart';
 import 'app/state/theme_controller.dart';
 import 'data/backup/backup_service.dart';
 import 'data/database/focus_flow_database.dart';
@@ -12,7 +31,6 @@ import 'data/repositories/focus_session_repository.dart';
 import 'data/repositories/in_memory_focus_session_repository.dart';
 import 'data/repositories/note_repository.dart';
 import 'data/repositories/plan_repository.dart';
-import 'data/repositories/plan_series_repository.dart';
 import 'data/repositories/prefs_note_repository.dart';
 import 'data/repositories/prefs_plan_repository.dart';
 import 'data/repositories/prefs_task_repository.dart';
@@ -20,19 +38,15 @@ import 'data/repositories/prefs_timer_group_repository.dart';
 import 'data/repositories/sqlite_focus_session_repository.dart';
 import 'data/repositories/sqlite_note_repository.dart';
 import 'data/repositories/sqlite_plan_repository.dart';
-import 'data/repositories/sqlite_plan_series_repository.dart';
-import 'data/repositories/sqlite_tag_repository.dart';
 import 'data/repositories/sqlite_task_repository.dart';
 import 'data/repositories/sqlite_timer_group_repository.dart';
-import 'data/repositories/sqlite_timer_template_repository.dart';
-import 'data/repositories/tag_repository.dart';
 import 'data/repositories/task_repository.dart';
 import 'data/repositories/timer_group_repository.dart';
-import 'data/repositories/timer_template_repository.dart';
 import 'data/seed/first_run_seed.dart';
 import 'data/sync/sync_change_log.dart';
 import 'data/sync/sync_store.dart';
 import 'data/sync/webdav_config.dart';
+import 'features/mcp/focus_flow_mcp_tools.dart';
 import 'features/timer/application/timer_controller.dart';
 import 'features/timer/data/sqlite_timer_state_store.dart';
 import 'features/timer/data/timer_state_store.dart';
@@ -51,6 +65,26 @@ import 'shared/models/timer_group.dart';
 /// 5. 全部读完再 `runApp`，避免「先闪默认风格 / 先看空列表再跳数据」。
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await _start();
+  } catch (error) {
+    if (!hasWindowsR2) rethrow;
+    final diagnosticCode = 'FF-START:${error.runtimeType}';
+    debugPrint(diagnosticCode);
+    runApp(PreviewStartupFailure(diagnosticCode: diagnosticCode));
+  }
+}
+
+Future<void> _start() async {
+  if (Platform.isWindows &&
+      Platform.environment['FOCUSFLOW_TEST_MODE'] == '1') {
+    if ((Platform.environment['FOCUSFLOW_DATA_DIR'] ?? '').isEmpty) {
+      throw StateError('Isolated smoke test requires a data directory.');
+    }
+    if (!hasWindowsR2) {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+    }
+  }
 
   final DateTime now = DateTime.now();
 
@@ -58,7 +92,12 @@ Future<void> main() async {
   final ThemeController themeController = ThemeController();
 
   final FocusFlowDatabase database = await FocusFlowDatabase.open();
-  final LegacyMigrationReport migration = await LegacyDataMigration.run(database);
+  if (hasWindowsR2) {
+    SharedPreferencesStorePlatform.instance = PreviewPreferencesStore(database);
+  }
+  final LegacyMigrationReport migration = await LegacyDataMigration.run(
+    database,
+  );
 
   // 迁移失败时回落到旧存储：数据还在 SharedPreferences 里，先把这一版用起来，
   // 不因为一次迁移异常就让用户看到空列表（原始 JSON 一条都不会动）。
@@ -84,46 +123,42 @@ Future<void> main() async {
   final PlanRepository planRepository;
   final TimerGroupRepository groupRepository;
   final FocusSessionRepository sessionRepository;
-  final TagRepository tagRepository;
-  final TimerTemplateRepository templateRepository;
-  final PlanSeriesRepository seriesRepository;
   SyncStore? syncStore;
   final WebDavConfig webDavConfig = await WebDavConfigStore().load();
   SyncChangeLog.deviceId = webDavConfig.deviceId;
 
   if (migration.failed) {
     // 回落期间不再自动塞演示数据：宁可空着，也不要让用户把示例当成真实数据
-    taskRepository = await PrefsTaskRepository.load(seed: () => const <TaskItem>[]);
-    noteRepository = await PrefsNoteRepository.load(seed: () => const <InboxNote>[]);
-    planRepository = await PrefsPlanRepository.load(seed: () => const <PlanEntry>[]);
+    taskRepository = await PrefsTaskRepository.load(
+      seed: () => const <TaskItem>[],
+    );
+    noteRepository = await PrefsNoteRepository.load(
+      seed: () => const <InboxNote>[],
+    );
+    planRepository = await PrefsPlanRepository.load(
+      seed: () => const <PlanEntry>[],
+    );
     groupRepository = await PrefsTimerGroupRepository.load(
       seed: () => const <TimerGroup>[],
     );
     // 旧版没有专注历史：回落期间统计为空，不会凭空造数据
     sessionRepository = InMemoryFocusSessionRepository();
-    // 标签 / 模板 / 重复系列只在 SQLite 模式下持久化；
-    // 回落期间给内存实现，保证界面能用、但不假装已经存下来了
-    tagRepository = InMemoryTagRepository();
-    templateRepository = InMemoryTimerTemplateRepository();
-    seriesRepository = InMemoryPlanSeriesRepository();
   } else {
-    final SqliteTaskRepository tasks = await SqliteTaskRepository.load(database);
-    final SqlitePlanRepository plans = await SqlitePlanRepository.load(database);
-    final SqliteNoteRepository notes = await SqliteNoteRepository.load(database);
+    final SqliteTaskRepository tasks = await SqliteTaskRepository.load(
+      database,
+    );
+    final SqlitePlanRepository plans = await SqlitePlanRepository.load(
+      database,
+    );
+    final SqliteNoteRepository notes = await SqliteNoteRepository.load(
+      database,
+    );
     final SqliteTimerGroupRepository groups =
         await SqliteTimerGroupRepository.load(database);
-    final SqliteTagRepository tags = await SqliteTagRepository.load(database);
-    final SqliteTimerTemplateRepository templates =
-        await SqliteTimerTemplateRepository.load(database);
-    final SqlitePlanSeriesRepository series =
-        await SqlitePlanSeriesRepository.load(database);
     taskRepository = tasks;
     planRepository = plans;
     noteRepository = notes;
     groupRepository = groups;
-    tagRepository = tags;
-    templateRepository = templates;
-    seriesRepository = series;
     sessionRepository = await SqliteFocusSessionRepository.load(database);
     await FirstRunSeeder.seedIfNeeded(
       database: database,
@@ -137,9 +172,6 @@ Future<void> main() async {
       plans.flush(),
       notes.flush(),
       groups.flush(),
-      tags.flush(),
-      templates.flush(),
-      series.flush(),
       (sessionRepository as SqliteFocusSessionRepository).flush(),
     ]);
     syncStore = SyncStore(
@@ -149,9 +181,7 @@ Future<void> main() async {
       notes: notes,
       groups: groups,
       sessions: sessionRepository,
-      tags: tags,
-      planSeries: series,
-      templates: templates,
+      wireVersion: isR2Preview ? 2 : 1,
     );
     await syncStore.bootstrap();
   }
@@ -162,14 +192,8 @@ Future<void> main() async {
     planRepository: planRepository,
     timerGroupRepository: groupRepository,
     sessionRepository: sessionRepository,
-    tagRepository: tagRepository,
-    templateRepository: templateRepository,
-    seriesRepository: seriesRepository,
     now: now,
   );
-
-  // 把重复计划补齐到窗口内：升级上来的老库没有实例，进日历就该看得见
-  appState.ensureDefaultPlanInstances();
 
   // 数据管理只在 SQLite 正常工作时可用：回落期间数据在 SharedPreferences，
   // 给一个「导出 / 删除」按钮反而可能让人以为数据已经没了。
@@ -184,9 +208,10 @@ Future<void> main() async {
         groups: groupRepository as SqliteTimerGroupRepository,
         sessions: sessionRepository as SqliteFocusSessionRepository,
         timerStore: SqliteTimerStateStore(database),
-        tags: tagRepository as SqliteTagRepository,
-        templates: templateRepository as SqliteTimerTemplateRepository,
-        series: seriesRepository as SqlitePlanSeriesRepository,
+        r2: isR2Preview,
+        writeRestorePreferences: hasWindowsR2
+            ? AppearanceBackup.writeInPreviewRestore
+            : null,
       ),
     );
   }
@@ -195,12 +220,70 @@ Future<void> main() async {
     knownTaskIds: taskRepository.readAll().map((TaskItem task) => task.id),
   );
 
+  R2DateEventRepository? dateEvents;
+  R2ReminderRunner? reminderRunner;
+  // The original package/worktree never receives the isolated R2 schema.
+  if (isR2Preview && !migration.failed) {
+    await migrateR2Baseline(database.db);
+    dateEvents = R2DateEventRepository(database.db, syncV2: true);
+    await dateEvents.seedSync();
+    if (Platform.isWindows) {
+      final ledger = R2NoticeLedger(database.db);
+      await ledger.ensure();
+      reminderRunner = R2ReminderRunner(appState, dateEvents, ledger);
+      await DesktopQuickRecord.register(appState);
+      await DesktopWindowLifecycle.restore();
+    }
+  }
+
+  // Activate opt-in MCP only when profile migration and date/reminder startup
+  // have succeeded. A failed profile must not leave a listening bridge.
+  DesktopAppControl? control;
+  final mcpTokenFile = Platform.environment['FOCUSFLOW_MCP_TOKEN_FILE'];
+  if (Platform.isWindows && mcpTokenFile != null && !migration.failed) {
+    try {
+      final token = (await File(mcpTokenFile).readAsString()).trim();
+      final candidate = DesktopAppControl(themeController, copyController);
+      await startFocusFlowMcpBridge(
+        token: token,
+        appState: appState,
+        timerController: timerController,
+        database: database,
+        tasks: taskRepository as SqliteTaskRepository,
+        plans: planRepository as SqlitePlanRepository,
+        notes: noteRepository as SqliteNoteRepository,
+        groups: groupRepository as SqliteTimerGroupRepository,
+        sessions: sessionRepository as SqliteFocusSessionRepository,
+        confirm: candidate.confirm,
+        uiTools: candidate.tools,
+        enableR2Search: isR2Preview,
+        // A separate loopback port is allowed only for a test data profile.
+        listenPort: Platform.environment['FOCUSFLOW_TEST_MODE'] == '1'
+            ? (int.tryParse(
+                        Platform.environment['FOCUSFLOW_TEST_MCP_PORT'] ?? '',
+                      ) ??
+                      43541)
+                  .clamp(1024, 65535)
+            : 43541,
+      );
+      control = candidate;
+    } catch (_) {
+      debugPrint('FocusFlow local MCP did not start.');
+    }
+  }
+
   runApp(
     FocusFlowApp(
+      dateEvents: dateEvents,
+      searchHistoryStore: isR2Preview && !migration.failed
+          ? SearchHistoryStore(database)
+          : null,
+      reminders: reminderRunner,
       copyController: copyController,
       themeController: themeController,
       timerController: timerController,
       appState: appState,
+      desktopControl: control,
     ),
   );
 }

@@ -47,15 +47,20 @@ void main() {
   }
 
   Finder navItem(String label) => find.descendant(
-        of: find.byType(FloatingNavBar),
-        matching: find.text(label),
-      );
+    of: find.byType(FloatingNavBar),
+    matching: find.text(label),
+  );
 
   Future<void> openFocusPage(WidgetTester tester) async {
     await tester.tap(navItem('计时'));
     await tester.pumpAndSettle();
     expect(find.byType(TimerMiniBar), findsOneWidget);
-    await tester.tap(find.byType(TimerMiniBar));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(TimerMiniBar),
+        matching: find.byIcon(Icons.fullscreen_rounded),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(FocusTimerPage), findsOneWidget);
   }
@@ -72,21 +77,23 @@ void main() {
       await openFocusPage(tester);
 
       final Offset clockCenter = tester.getCenter(find.text('00:00'));
-      expect(clockCenter.dx, closeTo(size.width / 2, 2),
-          reason: '时间必须水平居中');
-      expect(clockCenter.dy, inInclusiveRange(size.height * 0.38, size.height * 0.62),
-          reason: '时间应落在垂直中间一带');
+      expect(clockCenter.dx, closeTo(size.width / 2, 2), reason: '时间必须水平居中');
+      expect(
+        clockCenter.dy,
+        inInclusiveRange(size.height * 0.38, size.height * 0.62),
+        reason: '时间应落在垂直中间一带',
+      );
 
       // 主按钮完整落在屏幕内，不被底部裁掉
-      final Rect button = tester.getRect(find.widgetWithText(FilledButton, '开始专注'));
+      final Rect button = tester.getRect(
+        find.widgetWithText(FilledButton, '开始专注'),
+      );
       expect(button.bottom, lessThanOrEqualTo(size.height));
       expect(button.width, greaterThan(size.width * 0.7));
     });
   }
 
-  testWidgets('系统字体放大到 1.3 倍时不溢出、时间仍是视觉中心', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('系统字体放大到 1.3 倍时不溢出、时间仍是视觉中心', (WidgetTester tester) async {
     await pumpApp(tester, size: const Size(360, 640), textScale: 1.3);
     await openFocusPage(tester);
 
@@ -94,10 +101,14 @@ void main() {
     final Offset clockCenter = tester.getCenter(find.text('00:00'));
     expect(clockCenter.dx, closeTo(180, 2));
     // 按钮和当前任务都在屏幕内
-    expect(tester.getRect(find.widgetWithText(FilledButton, '开始专注')).bottom,
-        lessThanOrEqualTo(640));
-    expect(tester.getRect(find.textContaining('接下来 ·')).bottom,
-        lessThanOrEqualTo(640));
+    expect(
+      tester.getRect(find.widgetWithText(FilledButton, '开始专注')).bottom,
+      lessThanOrEqualTo(640),
+    );
+    expect(
+      tester.getRect(find.textContaining('接下来 ·')).bottom,
+      lessThanOrEqualTo(640),
+    );
   });
 
   testWidgets('三种模式各自只显示该显示的东西', (WidgetTester tester) async {
@@ -124,9 +135,7 @@ void main() {
     expect(find.text('结束本次'), findsOneWidget);
   });
 
-  testWidgets('番茄钟休息阶段的状态写「休息中」，而不是「专注中」', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('番茄钟休息阶段的状态写「休息中」，而不是「专注中」', (WidgetTester tester) async {
     await pumpApp(tester, size: const Size(412, 915));
     await openFocusPage(tester);
 
@@ -153,15 +162,17 @@ void main() {
     expect(find.byTooltip('重置计时'), findsOneWidget);
   });
 
-  testWidgets('计时集在跑时顶部显示进度，当前任务仍然突出', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('计时集在跑时顶部显示进度，当前任务仍然突出', (WidgetTester tester) async {
     await pumpApp(tester, size: const Size(412, 915));
     await openFocusPage(tester);
 
-    final List<TaskItem> tasks = state.tasks.where((TaskItem t) => !t.isDone).toList();
-    expect(timer.startGroup(id: 'g1', title: '晨间流程', tasks: tasks.take(2).toList()),
-        isTrue);
+    final List<TaskItem> tasks = state.tasks
+        .where((TaskItem t) => !t.isDone)
+        .toList();
+    expect(
+      timer.startGroup(id: 'g1', title: '晨间流程', tasks: tasks.take(2).toList()),
+      isTrue,
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('「晨间流程」· 第 1 / 2 项'), findsOneWidget);

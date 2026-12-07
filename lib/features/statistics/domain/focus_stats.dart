@@ -21,7 +21,10 @@ enum DayPeriod {
   int get startHour => index * 6;
 }
 
-/// 今日饼图里的一块：某个计时项当天累计的专注时长。
+/// A session contributes to exactly one slice in either dimension.
+enum FocusSliceDimension { timerTask, plan }
+
+/// 今日饼图里的一块：某个计时项/计划当天累计的专注时长。
 @immutable
 class FocusSlice {
   const FocusSlice({
@@ -79,10 +82,10 @@ class PeriodFocus {
 class FocusStats {
   FocusStats({required List<FocusSession> sessions, required DateTime today})
     : _sessions = List<FocusSession>.unmodifiable(
-        List<FocusSession>.of(sessions)
-          ..sort(
-            (FocusSession a, FocusSession b) => b.startedAt.compareTo(a.startedAt),
-          ),
+        List<FocusSession>.of(sessions)..sort(
+          (FocusSession a, FocusSession b) =>
+              b.startedAt.compareTo(a.startedAt),
+        ),
       ),
       today = DateUtils.dateOnly(today);
 
@@ -97,6 +100,10 @@ class FocusStats {
   /// 是否有任何记录
   bool get isEmpty => _sessions.isEmpty;
 
+  /// Date and time-of-day placements from old totals cannot be fully exact.
+  bool get hasLegacyIntervalEstimates =>
+      _sessions.any((session) => session.focusIntervals == null);
+
   // ---------------------------------------------------------------------------
   // 累计
   // ---------------------------------------------------------------------------
@@ -105,8 +112,10 @@ class FocusStats {
   int get totalCount => _sessions.length;
 
   /// 累计专注秒数
-  int get totalSeconds =>
-      _sessions.fold<int>(0, (int sum, FocusSession s) => sum + s.actualFocusSeconds);
+  int get totalSeconds => _sessions.fold<int>(
+    0,
+    (int sum, FocusSession s) => sum + s.actualFocusSeconds,
+  );
 
   /// 有记录的天数
   int get activeDayCount => _secondsByDay.length;
@@ -167,7 +176,9 @@ class FocusStats {
   List<FocusSession> sessionsOn(DateTime day) {
     final DateTime target = DateUtils.dateOnly(day);
     return List<FocusSession>.unmodifiable(
-      _sessions.where((FocusSession s) => DateUtils.isSameDay(s.startedAt, target)),
+      _sessions.where(
+        (FocusSession s) => DateUtils.isSameDay(s.startedAt, target),
+      ),
     );
   }
 
@@ -198,10 +209,7 @@ class FocusStats {
   /// 最近 [days] 天（最后一项是今天）
   List<DailyFocus> recentDays(int days) {
     final int span = days < 1 ? 1 : days;
-    return dailyRange(
-      today.subtract(Duration(days: span - 1)),
-      today,
-    );
+    return dailyRange(today.subtract(Duration(days: span - 1)), today);
   }
 
   /// 某个月的每日分布（整月，没有数据的天补 0）
@@ -250,10 +258,8 @@ class FocusStats {
 
   /// 某一年的总秒数
   int yearSeconds(int year) {
-    return yearMonths(year).fold<int>(
-      0,
-      (int sum, MonthlyFocus item) => sum + item.seconds,
-    );
+    return yearMonths(year)
+        .fold<int>(0, (int sum, MonthlyFocus item) => sum + item.seconds);
   }
 
   // ---------------------------------------------------------------------------
@@ -265,14 +271,16 @@ class FocusStats {
   /// 口径：
   /// - 只统计今天实际发生的有效专注秒数（跨午夜按实际时间段拆，和
   ///   [secondsOn] 用的是同一张按天汇总表，两边不会互相矛盾）；
-  /// - 按 `task_title_snapshot` 分组，同名任务合并；改名或删除过的任务仍然
-  ///   使用历史记录里的标题快照；
+  /// - 有 ID 的计时项/计划按稳定 ID 分组，使用最近的标题快照；
+  ///   旧版无计时项 ID 时，沿用标题作为兼容分组。
   /// - 超过 [maxNamed] 项时，其余合并成一块「其他」，总时长保持准确；
   /// - 没有记录时返回空列表（由界面决定不画空饼图）。
   List<FocusSlice> slicesOn(
     DateTime day, {
     int maxNamed = 5,
     String otherLabel = '其他',
+    String unlinkedPlanLabel = '未关联计划',
+    FocusSliceDimension dimension = FocusSliceDimension.timerTask,
   }) {
     final DateTime target = DateUtils.dateOnly(day);
     final int total = secondsOn(target);
@@ -280,24 +288,40 @@ class FocusStats {
       return const <FocusSlice>[];
     }
 
-    final Map<String, int> byTitle = <String, int>{};
+    final Map<String, int> byId = <String, int>{};
+    final Map<String, String> labels = <String, String>{};
     for (final FocusSession session in _sessions) {
       final int share = session.splitByDay()[target] ?? 0;
       if (share <= 0) {
         continue;
       }
-      final String title = session.taskTitleSnapshot.trim();
-      final String key = title.isEmpty ? otherLabel : title;
-      byTitle.update(key, (int value) => value + share, ifAbsent: () => share);
+      final plan = session.planLink;
+      final taskTitle = session.taskTitleSnapshot.trim();
+      final String key;
+      final String label;
+      switch (dimension) {
+        case FocusSliceDimension.timerTask:
+          key = session.taskId == null || session.focusIntervals == null
+              ? 'title:' + taskTitle
+              : 'task:' + session.taskId!;
+          label = taskTitle.isEmpty ? otherLabel : taskTitle;
+        case FocusSliceDimension.plan:
+          key = plan == null ? 'unlinked' : 'plan:' + plan.planId;
+          label = plan?.titleSnapshot ?? unlinkedPlanLabel;
+      }
+      labels.putIfAbsent(key, () => label);
+      byId.update(key, (int value) => value + share, ifAbsent: () => share);
     }
-    if (byTitle.isEmpty) {
+    if (byId.isEmpty) {
       return const <FocusSlice>[];
     }
 
-    final List<MapEntry<String, int>> sorted = byTitle.entries.toList()
+    final List<MapEntry<String, int>> sorted = byId.entries.toList()
       ..sort((MapEntry<String, int> a, MapEntry<String, int> b) {
         final int bySeconds = b.value.compareTo(a.value);
-        return bySeconds != 0 ? bySeconds : a.key.compareTo(b.key);
+        if (bySeconds != 0) return bySeconds;
+        final byName = labels[a.key]!.compareTo(labels[b.key]!);
+        return byName == 0 ? a.key.compareTo(b.key) : byName;
       });
 
     final List<FocusSlice> result = <FocusSlice>[];
@@ -307,7 +331,7 @@ class FocusStats {
       namedSeconds += sorted[i].value;
       result.add(
         FocusSlice(
-          title: sorted[i].key,
+          title: labels[sorted[i].key]!,
           seconds: sorted[i].value,
           ratio: sorted[i].value / total,
         ),
@@ -351,18 +375,20 @@ class FocusStats {
     };
 
     for (final FocusSession session in _sessions) {
-      if (!session.endedAt.isAfter(first) || !session.startedAt.isBefore(next)) {
+      if (!session.endedAt.isAfter(first) ||
+          !session.startedAt.isBefore(next)) {
         continue;
       }
       session.splitByDay().forEach((DateTime day, int seconds) {
         if (seconds <= 0 || day.isBefore(first) || !day.isBefore(next)) {
           return;
         }
-        _splitDayIntoPeriods(session, day, seconds).forEach(
-          (DayPeriod period, int value) {
-            totals[period] = totals[period]! + value;
-          },
-        );
+        _splitDayIntoPeriods(session, day, seconds).forEach((
+          DayPeriod period,
+          int value,
+        ) {
+          totals[period] = totals[period]! + value;
+        });
       });
     }
 
@@ -399,7 +425,25 @@ class FocusStats {
     int daySeconds,
   ) {
     final DateTime dayStart = DateUtils.dateOnly(day);
-    final DateTime dayEnd = dayStart.add(const Duration(days: 1));
+    final DateTime dayEnd = DateTime(day.year, day.month, day.day + 1);
+    final measured = session.focusIntervals;
+    if (measured != null) {
+      return {
+        for (final period in DayPeriod.values)
+          period: measured.fold<int>(0, (total, span) {
+            final start = DateTime(
+              day.year,
+              day.month,
+              day.day,
+              period.startHour,
+            );
+            final end = period == DayPeriod.evening
+                ? dayEnd
+                : DateTime(day.year, day.month, day.day, period.startHour + 6);
+            return total + span.secondsInside(start, end);
+          }),
+      };
+    }
     final DateTime start = session.startedAt.isBefore(dayStart)
         ? dayStart
         : session.startedAt;
@@ -426,10 +470,7 @@ class FocusStats {
           : periodStart;
       final DateTime overlapEnd = end.isBefore(periodEnd) ? end : periodEnd;
       if (overlapEnd.isAfter(overlapStart)) {
-        segments.add((
-          period,
-          overlapEnd.difference(overlapStart).inSeconds,
-        ));
+        segments.add((period, overlapEnd.difference(overlapStart).inSeconds));
       }
     }
     if (segments.isEmpty) {
@@ -478,7 +519,11 @@ class FocusStats {
     final Map<DateTime, int> result = <DateTime, int>{};
     for (final FocusSession session in _sessions) {
       session.splitByDay().forEach((DateTime day, int seconds) {
-        result.update(day, (int value) => value + seconds, ifAbsent: () => seconds);
+        result.update(
+          day,
+          (int value) => value + seconds,
+          ifAbsent: () => seconds,
+        );
       });
     }
     return result;

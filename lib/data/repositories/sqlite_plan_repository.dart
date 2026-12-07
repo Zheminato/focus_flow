@@ -1,51 +1,47 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../../shared/models/plan_entry.dart';
-import '../../shared/models/quadrant.dart';
+import '../../shared/models/inbox_note.dart';
+import '../r2/inbox_promotion.dart';
+import 'sqlite_note_repository.dart';
+import 'sqlite_focus_session_repository.dart';
 import '../database/focus_flow_database.dart';
 import '../database/write_queue.dart';
 import '../sync/sync_change_log.dart';
 import 'plan_repository.dart';
 
+/// Snapshot-guarded database transition for a single plan or occurrence.
+class CommittedPlanTransition {
+  const CommittedPlanTransition({
+    required this.id,
+    required this.before,
+    required this.after,
+  });
+
+  final String id;
+  final PlanEntry? before;
+  final PlanEntry? after;
+}
+
 /// [PlanRepository] 的 SQLite 实现（启动加载 + 写穿透）。
-///
-/// 计划上的标签关联也跟着计划一起读写（`plan_tags`），与计时项的
-/// `task_tags` 完全独立——两套标签不互通。
 class SqlitePlanRepository implements PlanRepository {
   SqlitePlanRepository._(this._database, this._plans);
 
   static Future<SqlitePlanRepository> load(FocusFlowDatabase database) async {
     final List<Map<String, Object?>> rows = await _query(database);
-    final Map<String, List<String>> links = await _loadLinks(database);
     final List<PlanEntry> plans = <PlanEntry>[];
     for (final Map<String, Object?> row in rows) {
       final PlanEntry? plan = _fromRow(row);
       if (plan != null) {
-        plans.add(plan.copyWith(tagIds: links[plan.id] ?? const <String>[]));
+        plans.add(plan);
       }
     }
     return SqlitePlanRepository._(database, plans);
   }
 
-  static Future<Map<String, List<String>>> _loadLinks(
-    FocusFlowDatabase database,
-  ) async {
-    final Map<String, List<String>> links = <String, List<String>>{};
-    for (final Map<String, Object?> row in await database.db.query(
-      'plan_tags',
-    )) {
-      final Object? planId = row['plan_id'];
-      final Object? tagId = row['tag_id'];
-      if (planId is String && tagId is String) {
-        links.putIfAbsent(planId, () => <String>[]).add(tagId);
-      }
-    }
-    return links;
-  }
-
-  static Future<List<Map<String, Object?>>> _query(
-    FocusFlowDatabase database,
-  ) {
+  static Future<List<Map<String, Object?>>> _query(FocusFlowDatabase database) {
     return database.db.query('plans', orderBy: 'at ASC');
   }
 
@@ -69,59 +65,21 @@ class SqlitePlanRepository implements PlanRepository {
   @override
   void insert(PlanEntry plan) {
     _plans.add(plan);
-    _writes.add(() => _database.db.transaction((Transaction txn) async {
-      await txn.insert(
-        'plans',
-        _toRow(plan),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      await _writeLinks(txn, plan);
-      await SyncChangeLog.upsert(
-        txn,
-        entity: 'plans',
-        id: plan.id,
-        payload: plan.toJson(),
-      );
-    }));
-  }
-
-  @override
-  bool insertIfAbsent(PlanEntry plan) {
-    // 先看内存镜像：同一个系列的同一天只允许一行。
-    // 数据库那边还有唯一索引兜底，两道保险防「重复生成」插重。
-    for (final PlanEntry existing in _plans) {
-      if (existing.id == plan.id) {
-        return false;
-      }
-      if (plan.seriesId != null &&
-          existing.seriesId == plan.seriesId &&
-          existing.occurrenceKey == plan.occurrenceKey) {
-        return false;
-      }
-    }
-    _plans.add(plan);
-    _writes.add(() async {
-      await _database.db.transaction((Transaction txn) async {
-        final int id = await txn.insert(
+    _writes.add(
+      () => _database.db.transaction((Transaction txn) async {
+        await txn.insert(
           'plans',
-          _toRow(plan),
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+          toDatabaseRow(plan),
+          conflictAlgorithm: ConflictAlgorithm.replace,
         );
-        if (id == 0) {
-          // 唯一索引挡住了：说明库里已经有这一期，镜像与库不一致，
-          // 以库为准（下次 reload 会对齐），这里不写同步日志。
-          return;
-        }
-        await _writeLinks(txn, plan);
         await SyncChangeLog.upsert(
           txn,
           entity: 'plans',
           id: plan.id,
           payload: plan.toJson(),
         );
-      });
-    });
-    return true;
+      }),
+    );
   }
 
   @override
@@ -131,21 +89,22 @@ class SqlitePlanRepository implements PlanRepository {
       return;
     }
     _plans[index] = plan;
-    _writes.add(() => _database.db.transaction((Transaction txn) async {
-      await txn.update(
-        'plans',
-        _toRow(plan),
-        where: 'id = ?',
-        whereArgs: <Object?>[plan.id],
-      );
-      await _writeLinks(txn, plan);
-      await SyncChangeLog.upsert(
-        txn,
-        entity: 'plans',
-        id: plan.id,
-        payload: plan.toJson(),
-      );
-    }));
+    _writes.add(
+      () => _database.db.transaction((Transaction txn) async {
+        await txn.update(
+          'plans',
+          toDatabaseRow(plan),
+          where: 'id = ?',
+          whereArgs: <Object?>[plan.id],
+        );
+        await SyncChangeLog.upsert(
+          txn,
+          entity: 'plans',
+          id: plan.id,
+          payload: plan.toJson(),
+        );
+      }),
+    );
   }
 
   @override
@@ -155,78 +114,193 @@ class SqlitePlanRepository implements PlanRepository {
       return false;
     }
     _plans.removeAt(index);
-    _writes.add(() => _database.db.transaction((Transaction txn) async {
-      await txn.delete('plan_tags', where: 'plan_id = ?', whereArgs: <Object?>[id]);
-      await txn.delete('plans', where: 'id = ?', whereArgs: <Object?>[id]);
-      await SyncChangeLog.delete(txn, entity: 'plans', id: id);
-    }));
+    _writes.add(
+      () => _database.db.transaction((Transaction txn) async {
+        await txn.delete('plans', where: 'id = ?', whereArgs: <Object?>[id]);
+        await SyncChangeLog.delete(txn, entity: 'plans', id: id);
+      }),
+    );
     return true;
   }
 
-  /// 重写一条计划的标签关联：先清后插，标签数量很少，不值得做增量对比
-  static Future<void> _writeLinks(Transaction txn, PlanEntry plan) async {
-    await txn.delete(
-      'plan_tags',
-      where: 'plan_id = ?',
-      whereArgs: <Object?>[plan.id],
-    );
-    for (final String tagId in plan.tagIds) {
-      await txn.insert(
-        'plan_tags',
-        <String, Object?>{'plan_id': plan.id, 'tag_id': tagId},
-        conflictAlgorithm: ConflictAlgorithm.ignore,
+  /// R2 create commands publish to UI only after the disk transaction commits.
+  Future<void> insertCommitted(PlanEntry plan) async {
+    final inserted = await commitTransitions([
+      CommittedPlanTransition(id: plan.id, before: null, after: plan),
+    ]);
+    if (!inserted) throw StateError('Planner ID already exists: ${plan.id}');
+  }
+
+  /// Commit related planner changes together. Each row must still match the
+  /// caller's snapshot. A rejected transition publishes no change and does
+  /// not overwrite a newer per-occurrence result.
+  Future<bool> commitTransitions(List<CommittedPlanTransition> operations) {
+    final changes = List<CommittedPlanTransition>.unmodifiable(operations);
+    if (changes.isEmpty ||
+        changes.map((change) => change.id).toSet().length != changes.length ||
+        changes.any(
+          (change) =>
+              change.id.isEmpty ||
+              (change.before == null && change.after == null) ||
+              (change.before != null && change.before!.id != change.id) ||
+              (change.after != null && change.after!.id != change.id),
+        )) {
+      throw ArgumentError.value(
+        operations,
+        'operations',
+        'Invalid planner transition',
       );
     }
-  }
-
-  @override
-  int deleteSeriesOccurrences(String seriesId, {DateTime? from}) {
-    final List<PlanEntry> doomed = _plans.where((PlanEntry plan) {
-      if (plan.seriesId != seriesId) {
-        return false;
-      }
-      if (from == null) {
+    return _writes.submit(() async {
+      final committed = await _database.db.transaction((txn) async {
+        for (final change in changes) {
+          final rows = await txn.query(
+            'plans',
+            where: 'id = ?',
+            whereArgs: [change.id],
+            limit: 1,
+          );
+          final actual = rows.isEmpty ? null : _fromRow(rows.single);
+          if (change.after == null &&
+              await SqliteFocusSessionRepository.hasPlanHistory(txn, change.id))
+            return false;
+          if (rows.isNotEmpty && actual == null ||
+              !_sameSnapshot(actual, change.before))
+            return false;
+        }
+        for (final change in changes) {
+          final next = change.after;
+          if (_sameSnapshot(change.before, next)) continue;
+          if (next == null) {
+            await txn.delete('plans', where: 'id = ?', whereArgs: [change.id]);
+            await SyncChangeLog.delete(txn, entity: 'plans', id: change.id);
+          } else {
+            if (change.before == null) {
+              await txn.insert(
+                'plans',
+                toDatabaseRow(next),
+                conflictAlgorithm: ConflictAlgorithm.abort,
+              );
+            } else {
+              await txn.update(
+                'plans',
+                toDatabaseRow(next),
+                where: 'id = ?',
+                whereArgs: [change.id],
+              );
+            }
+            await SyncChangeLog.upsert(
+              txn,
+              entity: 'plans',
+              id: change.id,
+              payload: next.toJson(),
+            );
+          }
+        }
         return true;
+      });
+      if (committed) {
+        for (final change in changes) {
+          final index = _plans.indexWhere((p) => p.id == change.id);
+          final current = index < 0 ? null : _plans[index];
+          if (!_sameSnapshot(current, change.before)) continue;
+          if (change.after == null) {
+            _plans.removeAt(index);
+          } else if (index < 0) {
+            _plans.add(change.after!);
+          } else {
+            _plans[index] = change.after!;
+          }
+        }
       }
-      return !plan.at.isBefore(from);
-    }).toList();
-    for (final PlanEntry plan in doomed) {
-      delete(plan.id);
-    }
-    return doomed.length;
+      return committed;
+    });
   }
 
-  @override
-  List<PlanEntry> bySeries(String seriesId) => List<PlanEntry>.unmodifiable(
-    _plans.where((PlanEntry plan) => plan.seriesId == seriesId),
-  );
+  static bool _sameSnapshot(PlanEntry? a, PlanEntry? b) {
+    if (a == null || b == null) return a == b;
+    final left = toDatabaseRow(a);
+    final right = toDatabaseRow(b);
+    return left.entries.every((entry) => right[entry.key] == entry.value);
+  }
+
+  Future<R2InboxPromotionResult> promoteNoteCommitted(
+    SqliteNoteRepository notes,
+    InboxNote note,
+    PlanEntry candidate, {
+    PlanEntry? firstOccurrence,
+  }) {
+    if (!notes.usesDatabase(_database))
+      throw StateError('Planner and inbox use different databases.');
+    return _writes.submit(
+      () => notes.enqueuePromotion(() async {
+        final result = await R2InboxPromotion(_database.db).promote(
+          requestId: candidate.id,
+          expectedNote: note,
+          candidate: candidate,
+          firstOccurrence: firstOccurrence,
+        );
+        if (result.code == R2InboxPromotionCode.applied ||
+            result.code == R2InboxPromotionCode.replayed) {
+          if (findById(candidate.id) == null) _plans.add(candidate);
+          if (firstOccurrence != null && findById(firstOccurrence.id) == null)
+            _plans.add(firstOccurrence);
+          notes.publishPromotedNote(note);
+        }
+        return result;
+      }),
+    );
+  }
+
+  Future<R2InboxPromotionResult> undoNoteCommitted(
+    SqliteNoteRepository notes,
+    String requestId,
+  ) {
+    if (!notes.usesDatabase(_database))
+      throw StateError('Planner and inbox use different databases.');
+    return _writes.submit(
+      () => notes.enqueuePromotion(() async {
+        // Snapshot before I/O so a later optimistic edit is not removed from memory.
+        final snapshot = findById(requestId);
+        final first = findById(PlanEntry.chainOccurrenceId(requestId, 1));
+        final result = await R2InboxPromotion(_database.db).undo(requestId);
+        if (result.code == R2InboxPromotionCode.undone) {
+          final index = _plans.indexWhere(
+            (plan) => plan.id == result.planId && plan == snapshot,
+          );
+          if (index >= 0) _plans.removeAt(index);
+          if (first != null) _plans.remove(first);
+          if (result.restoredNote != null)
+            notes.publishRestoredNote(result.restoredNote!);
+        }
+        return result;
+      }),
+    );
+  }
 
   Future<void> flush() => _writes.flush();
 
   /// 数据被整体替换后重新读一遍内存镜像
   Future<void> reload() async {
     final List<Map<String, Object?>> rows = await _query(_database);
-    final Map<String, List<String>> links = await _loadLinks(_database);
     _plans.clear();
     for (final Map<String, Object?> row in rows) {
       final PlanEntry? plan = _fromRow(row);
       if (plan != null) {
-        _plans.add(plan.copyWith(tagIds: links[plan.id] ?? const <String>[]));
+        _plans.add(plan);
       }
     }
   }
 
   /// 在自己的事务里清空并重写（导入备份用，不单独提交）
   Future<void> replaceAllIn(Transaction txn, List<PlanEntry> items) async {
-    await txn.delete('plan_tags');
     await txn.delete('plans');
     for (final PlanEntry plan in items) {
       await txn.insert(
         'plans',
-        _toRow(plan),
+        toDatabaseRow(plan),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
-      await _writeLinks(txn, plan);
       await SyncChangeLog.upsert(
         txn,
         entity: 'plans',
@@ -236,7 +310,8 @@ class SqlitePlanRepository implements PlanRepository {
     }
   }
 
-  static Map<String, Object?> _toRow(PlanEntry plan) {
+  static Map<String, Object?> toDatabaseRow(PlanEntry plan) {
+    final metadata = plan.plannerMetadata();
     return <String, Object?>{
       'id': plan.id,
       'title': plan.title,
@@ -245,76 +320,30 @@ class SqlitePlanRepository implements PlanRepository {
       'quadrant': plan.quadrant.name,
       'is_done': plan.isDone ? 1 : 0,
       'created_at': plan.createdAt.millisecondsSinceEpoch,
-      'end_at': plan.endAt?.millisecondsSinceEpoch,
-      'all_day': plan.allDay ? 1 : 0,
-      'scheduled': plan.scheduled ? 1 : 0,
-      'series_id': plan.seriesId,
-      'occurrence_key': plan.occurrenceKey,
-      'is_exception': plan.isException ? 1 : 0,
-      'archived': plan.archived ? 1 : 0,
-      'remind_before': plan.remindBeforeMinutes,
-      'remind_due': plan.remindDue ? 1 : 0,
-      'last_used_at': plan.lastUsedAt?.millisecondsSinceEpoch,
-      'updated_at': (plan.updatedAt ?? plan.createdAt).millisecondsSinceEpoch,
+      'planner_metadata': metadata.isEmpty ? null : jsonEncode(metadata),
     };
   }
 
   static PlanEntry? _fromRow(Map<String, Object?> row) {
-    final Object? id = row['id'];
-    final Object? title = row['title'];
-    final Object? at = row['at'];
-    if (id is! String || id.isEmpty || title is! String || at is! int) {
-      return null;
-    }
-    final Object? createdAt = row['created_at'];
-    final DateTime atTime = DateTime.fromMillisecondsSinceEpoch(at);
-    final Object? endAt = row['end_at'];
-    final Object? remind = row['remind_before'];
-    final Object? updatedAt = row['updated_at'];
-    final Object? seriesId = row['series_id'];
-    final Object? occurrenceKey = row['occurrence_key'];
-    return PlanEntry(
-      id: id,
-      title: title,
-      at: atTime,
-      note: row['note'] is String ? row['note']! as String : '',
-      quadrant: _quadrantOf(row['quadrant']),
-      isDone: row['is_done'] == 1,
-      createdAt: createdAt is int
-          ? DateTime.fromMillisecondsSinceEpoch(createdAt)
-          : atTime,
-      endAt: endAt is int ? DateTime.fromMillisecondsSinceEpoch(endAt) : null,
-      allDay: row['all_day'] == 1,
-      scheduled: row['scheduled'] != 0,
-      seriesId: seriesId is String && seriesId.isNotEmpty ? seriesId : null,
-      occurrenceKey:
-          occurrenceKey is String && occurrenceKey.isNotEmpty
-          ? occurrenceKey
-          : null,
-      isException: row['is_exception'] == 1,
-      archived: row['archived'] == 1,
-      remindBeforeMinutes:
-          remind is int && remind >= 0 && remind <= PlanEntry.maxRemindMinutes
-          ? remind
-          : PlanEntry.remindOff,
-      remindDue: row['remind_due'] == 1,
-      lastUsedAt: row['last_used_at'] is int
-          ? DateTime.fromMillisecondsSinceEpoch(row['last_used_at']! as int)
-          : null,
-      updatedAt: updatedAt is int && updatedAt > 0
-          ? DateTime.fromMillisecondsSinceEpoch(updatedAt)
-          : null,
-    );
-  }
-
-  static Quadrant _quadrantOf(Object? value) {
-    if (value is String) {
-      for (final Quadrant quadrant in Quadrant.values) {
-        if (quadrant.name == value) {
-          return quadrant;
-        }
+    Map<String, Object?> metadata = const <String, Object?>{};
+    final encoded = row['planner_metadata'];
+    if (encoded is String) {
+      try {
+        final decoded = jsonDecode(encoded);
+        if (decoded is Map<String, Object?>) metadata = decoded;
+      } on FormatException {
+        // Keep the original plan readable rather than losing a damaged row.
       }
     }
-    return Quadrant.importantNotUrgent;
+    return PlanEntry.fromJson(<String, Object?>{
+      ...metadata,
+      'id': row['id'],
+      'title': row['title'],
+      'at': row['at'],
+      'note': row['note'],
+      'quadrant': row['quadrant'],
+      'isDone': row['is_done'] == 1,
+      'createdAt': row['created_at'],
+    });
   }
 }

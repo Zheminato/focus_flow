@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme/app_palette.dart';
@@ -33,7 +34,13 @@ class AppCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppPalette palette = AppPalette.of(context);
-    final BorderRadius shape = BorderRadius.circular(radius);
+    final ThemeData theme = Theme.of(context);
+    final bool desktop = theme.platform == TargetPlatform.windows;
+    final BorderRadius shape = BorderRadius.circular(
+      desktop && radius == AppDimens.cardRadius
+          ? R2DesktopMetrics.cardRadius
+          : radius,
+    );
 
     Widget content = Ink(
       decoration: BoxDecoration(
@@ -49,6 +56,10 @@ class AppCard extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         borderRadius: shape,
+        hoverColor: desktop ? palette.cardSubtle : null,
+        focusColor: desktop
+            ? theme.colorScheme.primary.withValues(alpha: 0.12)
+            : null,
         child: content,
       );
     }
@@ -56,7 +67,7 @@ class AppCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         borderRadius: shape,
-        boxShadow: showShadow
+        boxShadow: showShadow && !desktop
             ? <BoxShadow>[
                 BoxShadow(
                   color: palette.shadow,

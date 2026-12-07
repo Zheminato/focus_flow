@@ -1,10 +1,17 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
+import '../../plans/r2/intake/smart_intake_settings.dart';
 
 import '../../../app/branding/app_branding.dart';
 import '../../../app/branding/launcher_brand.dart';
 import '../../../app/copy/app_copy.dart';
 import '../../../app/copy/app_copy_style.dart';
 import '../../../app/copy/copy_provider.dart';
+import '../../../app/r2_preview_profile.dart';
+import '../../quick_record/r2/desktop_quick_record_settings.dart';
+import '../../quick_record/r2/desktop_window_lifecycle_settings.dart';
+import '../../reminders/r2/reminder_defaults_settings.dart';
 import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
 import '../../../app/state/theme_controller.dart';
@@ -23,6 +30,7 @@ import 'about_page.dart';
 import 'widgets/data_sync_section.dart';
 import 'widgets/notification_section.dart';
 import 'widgets/theme_color_sheet.dart';
+import 'widgets/windows_notification_settings.dart';
 
 /// 设置页：品牌信息、表达风格、主题、关于。
 ///
@@ -45,6 +53,18 @@ class SettingsPage extends StatelessWidget {
       return;
     }
     final bool saved = await controller.setStyle(style);
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      if (!context.mounted) return;
+      final copy = controller.copy;
+      final changed = copy.styleChangedToast(style);
+      showAppToast(
+        context,
+        saved
+            ? '$changed 程序文件和现有快捷方式的图标不变。'
+            : '${copy.errorStorageUnavailable}已切换为${copy.styleName(style)}',
+      );
+      return;
+    }
     final bool launcherOk = await (launcher ?? LauncherBrandService()).apply(
       LauncherBrand.forStyle(style),
     );
@@ -57,9 +77,10 @@ class SettingsPage extends StatelessWidget {
       return;
     }
     if (saved) {
+      final changed = copy.styleChangedToast(style);
       showAppToast(
         context,
-        '${copy.styleChangedToast(style)} ${copy.settingsStyleLauncherDelay}',
+        '$changed ${copy.settingsStyleLauncherDelay}',
       );
     } else {
       // 存储失败时保留准确的技术说明，不做玩笑化改写
@@ -73,15 +94,14 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppCopy copy = CopyScope.of(context);
+    final bool desktop = defaultTargetPlatform == TargetPlatform.windows;
+    final inset = desktop
+        ? R2DesktopMetrics.pagePadding
+        : AppDimens.pagePadding;
 
     return Scaffold(
       body: AppPage(
-        padding: const EdgeInsets.fromLTRB(
-          AppDimens.pagePadding,
-          8,
-          AppDimens.pagePadding,
-          40,
-        ),
+        padding: EdgeInsets.fromLTRB(inset, desktop ? 16 : 8, inset, 40),
         children: <Widget>[
           const Align(
             alignment: Alignment.centerLeft,
@@ -150,7 +170,9 @@ class SettingsPage extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         Text(
-          copy.settingsStyleLauncherNote,
+          defaultTargetPlatform == TargetPlatform.windows
+              ? '只改变应用的名称和表达风格，不影响数据或操作。'
+              : copy.settingsStyleLauncherNote,
           style: textTheme.bodySmall?.copyWith(
             color: palette.textTertiary,
             height: 1.5,
@@ -189,25 +211,75 @@ class SettingsPage extends StatelessWidget {
       children: <Widget>[
         SectionHeader(title: copy.settingsTimerSection),
         const SizedBox(height: 10),
-        const NotificationSection(),
-        const SizedBox(height: 10),
-        AppCard(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          showShadow: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(copy.settingsWidgetSection, style: textTheme.titleSmall),
-              const SizedBox(height: 5),
-              Text(
-                copy.settingsWidgetHint,
-                style: textTheme.bodySmall?.copyWith(
-                  color: palette.textSecondary,
-                ),
+        if (defaultTargetPlatform == TargetPlatform.windows)
+          AppCard(
+            padding: const EdgeInsets.all(16),
+            showShadow: false,
+            child: Text(
+              '计时在主窗口与迷你窗同步。',
+              style: textTheme.bodyMedium?.copyWith(
+                color: palette.textSecondary,
               ),
-            ],
+            ),
+          )
+        else ...<Widget>[
+          const NotificationSection(),
+          const SizedBox(height: 10),
+          AppCard(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            showShadow: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(copy.settingsWidgetSection, style: textTheme.titleSmall),
+                const SizedBox(height: 5),
+                Text(
+                  copy.settingsWidgetHint,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
+        if (hasWindowsR2) ...[
+          const SizedBox(height: 20),
+          const SectionHeader(title: '提醒与后台'),
+          const SizedBox(height: 10),
+          const AppCard(
+            showShadow: false,
+            padding: EdgeInsets.all(16),
+            child: WindowsNotificationSettings(),
+          ),
+          const SizedBox(height: 10),
+          const AppCard(
+            showShadow: false,
+            padding: EdgeInsets.all(12),
+            child: DesktopWindowLifecycleSettings(),
+          ),
+          const SizedBox(height: 10),
+          const AppCard(
+            showShadow: false,
+            padding: EdgeInsets.all(12),
+            child: R2ReminderDefaultsSettings(),
+          ),
+          const AppCard(
+            showShadow: false,
+            padding: EdgeInsets.all(12),
+            child: R2SmartIntakeSettings(),
+          ),
+        ],
+        if (hasWindowsR2) ...[
+          const SizedBox(height: 26),
+          const SectionHeader(title: '快捷键'),
+          const SizedBox(height: 10),
+          const AppCard(
+            showShadow: false,
+            padding: EdgeInsets.all(12),
+            child: DesktopQuickRecordSettings(),
+          ),
+        ],
         const SizedBox(height: 26),
         const _DataSection(),
         const SizedBox(height: 26),
@@ -353,15 +425,19 @@ class _BrandCard extends StatelessWidget {
     final AppPalette palette = AppPalette.of(context);
     final TextTheme textTheme = Theme.of(context).textTheme;
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final LauncherBrand brand =
-        LauncherBrand.forStyle(CopyScope.controllerOf(context).style);
+    final LauncherBrand brand = LauncherBrand.forStyle(
+      CopyScope.controllerOf(context).style,
+    );
 
     return AppCard(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       showBorder: false,
       child: Row(
         children: <Widget>[
-          BrandMark(size: 62, background: scheme.primary.withValues(alpha: 0.1)),
+          BrandMark(
+            size: 62,
+            background: scheme.primary.withValues(alpha: 0.1),
+          ),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -576,8 +652,7 @@ class _ThemeOptions extends StatelessWidget {
       child: Column(
         children: <Widget>[
           for (int i = 0; i < options.length; i++) ...<Widget>[
-            if (i > 0)
-              Divider(height: 1, thickness: 1, color: palette.border),
+            if (i > 0) Divider(height: 1, thickness: 1, color: palette.border),
             InkWell(
               onTap: () => controller.setMode(options[i].mode),
               child: Padding(
@@ -633,7 +708,6 @@ class _ThemeOption {
   final IconData icon;
 }
 
-
 /// 主题配色：6 个预设 + 自定义主色。
 class _ThemePresets extends StatelessWidget {
   const _ThemePresets();
@@ -656,7 +730,11 @@ class _ThemePresets extends StatelessWidget {
             if (row > 0) const SizedBox(height: 12),
             Row(
               children: <Widget>[
-                for (int i = row * 3; i < row * 3 + 3 && i < presets.length; i++)
+                for (
+                  int i = row * 3;
+                  i < row * 3 + 3 && i < presets.length;
+                  i++
+                )
                   Expanded(
                     child: _PresetChip(
                       label: copy.themePresetName(presets[i]),
@@ -776,7 +854,11 @@ class _PresetChip extends StatelessWidget {
                 ),
               ),
               child: selected
-                  ? const Icon(Icons.check_rounded, size: 15, color: Colors.white)
+                  ? const Icon(
+                      Icons.check_rounded,
+                      size: 15,
+                      color: Colors.white,
+                    )
                   : null,
             ),
             const SizedBox(height: 5),

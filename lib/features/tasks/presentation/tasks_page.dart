@@ -1,31 +1,32 @@
+import '../../../features/plans/presentation/widgets/planner_interactions.dart';
+import '../../../features/timer/presentation/widgets/focus_plan_picker.dart';
+import '../../../shared/models/task_timer_config.dart';
+
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/copy/app_copy.dart';
 import '../../../app/copy/copy_provider.dart';
-import '../../../app/navigation/main_shell.dart';
 import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
 import '../../../app/theme/app_palette.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../features/timer/application/timer_controller.dart';
 import '../../../features/timer/application/timer_scope.dart';
+import '../../../features/timer/domain/timer_mode.dart';
 import '../../../features/statistics/presentation/widgets/stats_entry_button.dart';
 import '../../../features/timer/presentation/widgets/timer_mini_bar.dart';
 import '../../../shared/models/task_item.dart';
-import '../../../shared/models/tag.dart';
 import '../../../shared/utils/feedback.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/selection_bar.dart';
-import '../../sync/presentation/widgets/sync_quick_button.dart';
-import '../application/task_query.dart';
 import 'timer_groups_page.dart';
+import 'widgets/desktop_timer_workspace.dart';
 import 'widgets/task_card.dart';
-import 'widgets/tag_manager_sheet.dart';
 import 'widgets/task_editor_sheet.dart';
-import '../../../shared/widgets/list_toolbar.dart';
 import 'widgets/timer_guide_card.dart';
 
 /// 计时页：一份可以反复使用的计时清单。
@@ -45,16 +46,6 @@ class _TasksPageState extends State<TasksPage> {
   /// 长按任意一张卡进入多选，再点其它卡继续勾选
   bool _selectionMode = false;
   final Set<String> _selectedIds = <String>{};
-
-  /// 搜索 / 标签筛选 / 排序 / 归档视图（V1.1.0）
-  TaskQuery _query = const TaskQuery();
-  final TextEditingController _searchController = TextEditingController();
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
 
   /// 计时集列表页：右上角第二个圆钮
   Future<void> _openGroupsPage() async {
@@ -78,13 +69,10 @@ class _TasksPageState extends State<TasksPage> {
           initialTask: task,
           onSubmit: (TaskEditorResult result) {
             if (task == null) {
-              final String? createdId = state.addTask(
+              state.addTask(
                 title: result.title,
                 timerConfig: result.timerConfig,
               );
-              if (createdId != null && result.tagIds.isNotEmpty) {
-                state.setTaskTags(createdId, result.tagIds);
-              }
               if (mounted) {
                 showAppToast(context, copy.taskAddedToast);
               }
@@ -96,7 +84,6 @@ class _TasksPageState extends State<TasksPage> {
               title: result.title,
               timerConfig: result.timerConfig,
             );
-            state.setTaskTags(task.id, result.tagIds);
             if (mounted) {
               showAppToast(context, copy.taskEditedToast);
             }
@@ -105,10 +92,6 @@ class _TasksPageState extends State<TasksPage> {
           onDuplicate: task == null
               ? null
               : () => _duplicateTask(state, task, copy),
-          onArchive: task == null ? null : () => _setArchived(task, true),
-          onRestore: task == null || !task.archived
-              ? null
-              : () => _setArchived(task, false),
         );
       },
     );
@@ -120,8 +103,6 @@ class _TasksPageState extends State<TasksPage> {
     if (timer == null) {
       return;
     }
-    // 「最近使用」排序只看真正开始的这一次，点开编辑不算
-    AppScope.of(context).touchTask(task.id);
     if (timer.startForTask(task, task.timerConfig)) {
       showAppToast(context, copy.timerStart);
       return;
@@ -162,17 +143,6 @@ class _TasksPageState extends State<TasksPage> {
       // 关联的任务被删掉时只解除关联，正在跑的计时不受影响
       timer?.onTaskDeleted(task.id);
       showAppToast(context, copy.taskDeletedToast);
-    }
-  }
-
-  void _setArchived(TaskItem task, bool archived) {
-    final AppState state = AppScope.of(context);
-    final AppCopy copy = CopyScope.of(context);
-    if (state.setTaskArchived(task.id, archived)) {
-      showAppToast(
-        context,
-        archived ? copy.tasksArchivedToast : copy.tasksRestoredToast,
-      );
     }
   }
 
@@ -257,14 +227,305 @@ class _TasksPageState extends State<TasksPage> {
     }
   }
 
+  String? _desktopTaskId;
+  TaskTimerConfig? _desktopFreeConfig;
+
+  Widget _desktopPage(
+    AppState state,
+    AppCopy copy,
+    List<TaskItem> tasks,
+    Set<String> selected,
+    bool selectionActive,
+  ) {
+    final timer = TimerScope.of(context);
+    final palette = AppPalette.of(context);
+    final theme = Theme.of(context);
+    final currentId = timer.state.taskId;
+    final staged = _desktopTaskId == null
+        ? null
+        : state.taskById(_desktopTaskId!);
+    final task = timer.isLocked
+        ? (currentId == null ? null : state.taskById(currentId))
+        : _desktopFreeConfig != null
+        ? null
+        : staged ??
+              (currentId == null ? null : state.taskById(currentId)) ??
+              (tasks.isEmpty ? null : tasks.first);
+
+    void choose(TaskItem item) {
+      if (selectionActive) {
+        _toggleSelection(item.id);
+      } else if (timer.isLocked) {
+        if (currentId != item.id) {
+          showAppToast(context, copy.timerTaskLockedToast);
+        }
+      } else {
+        setState(() {
+          _desktopTaskId = item.id;
+          _desktopFreeConfig = null;
+        });
+      }
+    }
+
+    Widget freeFocus() => Align(
+      widthFactor: 1,
+      alignment: AlignmentDirectional.centerStart,
+      child: PopupMenuButton<TimerMode>(
+        key: const ValueKey('desktop-timer-free-mode'),
+        tooltip: '选择自由专注模式',
+        enabled: !timer.isLocked && !selectionActive,
+        onSelected: (mode) => setState(() {
+          _desktopTaskId = null;
+          _desktopFreeConfig = TaskTimerConfig(mode: mode);
+        }),
+        itemBuilder: (context) => const [
+          PopupMenuItem(value: TimerMode.stopwatch, child: Text('自由正计时')),
+          PopupMenuItem(
+            value: TimerMode.countdown,
+            child: Text('自由倒计时 · 25 分钟'),
+          ),
+          PopupMenuItem(
+            value: TimerMode.pomodoro,
+            child: Text('自由番茄钟 · 25 分钟'),
+          ),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.bolt_outlined,
+                size: 17,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 6),
+              const Text('自由专注'),
+              const SizedBox(width: 4),
+              const Icon(Icons.expand_more_rounded, size: 15),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    Widget linkPlan() => TextButton.icon(
+      key: const ValueKey('desktop-timer-associate-plan'),
+      onPressed: selectionActive
+          ? null
+          : () async {
+              final plan = await showFocusPlanPicker(context, state);
+              if (!mounted || plan == null) return;
+              await PlannerInteractions(context).startPlanFocus(plan);
+            },
+      icon: const Icon(Icons.link_rounded, size: 17),
+      label: const Text('关联计划'),
+    );
+
+    Widget tools({bool compact = false}) => Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        const StatsEntryButton(),
+        _GroupEntryButton(onTap: _openGroupsPage),
+        if (compact) _AddButton(onTap: () => _openTaskEditor()),
+      ],
+    );
+    Widget projectList({bool showAdd = true}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (timer.hasGroupRun) ...[
+          const _GroupRunBanner(),
+          const SizedBox(height: 9),
+        ],
+        if (selectionActive && selected.isEmpty)
+          Row(
+            children: [
+              const Expanded(child: Text('选择要管理的计时项')),
+              TextButton(onPressed: _exitSelection, child: Text(copy.cancel)),
+            ],
+          ),
+        if (selectionActive && selected.isNotEmpty) ...[
+          SelectionBar(
+            countLabel: copy.tasksSelectedCount(selected.length),
+            onDelete: () => _confirmDeleteSelected(
+              state,
+              copy,
+              selected.toList(growable: false),
+            ),
+            onCancel: _exitSelection,
+          ),
+          const SizedBox(height: 9),
+        ],
+        if (tasks.isEmpty)
+          EmptyState(
+            icon: Icons.timer_outlined,
+            title: copy.tasksEmptyTitle,
+            message: copy.tasksEmptyMessage,
+          )
+        else
+          for (final item in tasks)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: DesktopTimerTaskRow(
+                task: item,
+                selected: selectionActive
+                    ? selected.contains(item.id)
+                    : task?.id == item.id,
+                running: timer.isLocked && currentId == item.id,
+                isSample: AppState.isSampleTaskId(item.id),
+                onTap: () => choose(item),
+                onEdit: selectionActive
+                    ? null
+                    : () => _openTaskEditor(task: item),
+                onLongPress: () => _enterSelection(item.id),
+              ),
+            ),
+        if (!selectionActive && showAdd)
+          Wrap(
+            spacing: 4,
+            children: [
+              TextButton.icon(
+                onPressed: () => _openTaskEditor(),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: Text(copy.tasksAddEntry),
+              ),
+              if (tasks.isNotEmpty)
+                TextButton(
+                  onPressed: () => setState(() {
+                    _selectedIds.clear();
+                    _selectionMode = true;
+                  }),
+                  child: const Text('多选'),
+                ),
+            ],
+          ),
+        if (state.shouldShowGuide && !selectionActive)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '选中计时项后点「开始专注」；「…」可编辑。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: copy.guideDismiss,
+                onPressed: state.dismissGuide,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close, size: 16),
+              ),
+            ],
+          ),
+      ],
+    );
+
+    return DesktopTimerWorkspace(
+      task: task,
+      freeConfig: _desktopFreeConfig,
+      onStartTask: () {
+        if (task != null) _startTask(task, copy);
+      },
+      list: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            copy.tasksTitle,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '可选择计时项，也可以自由专注。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: palette.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 19),
+          Text('计时项', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 9),
+          projectList(),
+          if (!selectionActive)
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [freeFocus(), linkPlan()],
+            ),
+          const SizedBox(height: 8),
+          Divider(color: palette.border),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: _openGroupsPage,
+              icon: const Icon(Icons.playlist_play_rounded, size: 18),
+              label: const Text('管理计时集'),
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: StatsEntryButton(showLabel: true),
+          ),
+        ],
+      ),
+      compactTools: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Text(copy.tasksTitle, style: theme.textTheme.titleLarge),
+              tools(compact: true),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Material(
+            color: palette.card,
+            borderRadius: BorderRadius.circular(14),
+            clipBehavior: Clip.antiAlias,
+            child: ExpansionTile(
+              key: const PageStorageKey('desktop-timer-project-drawer'),
+              tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+              childrenPadding: const EdgeInsets.symmetric(horizontal: 9),
+              title: const Text('选择计时项'),
+              subtitle: task == null
+                  ? null
+                  : Text(
+                      task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 230),
+                  child: SingleChildScrollView(
+                    child: projectList(showAdd: false),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (!selectionActive)
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [freeFocus(), linkPlan()],
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppState state = AppScope.of(context);
     final AppCopy copy = CopyScope.of(context);
-    final AppPalette palette = AppPalette.of(context);
-    final List<TaskItem> tasks = state.queryTasks(_query);
-    final List<Tag> tags = state.taskTags;
-    final int archivedCount = state.archivedTasks.length;
+    final List<TaskItem> tasks = state.tasks;
     // 列表可能因为别处的删除而变短，勾选里只保留还存在的项
     final Set<String> liveIds = <String>{
       for (final TaskItem task in tasks) task.id,
@@ -274,6 +535,9 @@ class _TasksPageState extends State<TasksPage> {
         if (liveIds.contains(id)) id,
     };
     final bool selectionActive = _selectionMode && selected.isNotEmpty;
+
+    if (Theme.of(context).platform == TargetPlatform.windows)
+      return _desktopPage(state, copy, tasks, selected, _selectionMode);
 
     return Stack(
       children: <Widget>[
@@ -286,7 +550,6 @@ class _TasksPageState extends State<TasksPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   if (!selectionActive) ...<Widget>[
-                    const SyncQuickButton(),
                     const StatsEntryButton(),
                     const SizedBox(width: 8),
                     _GroupEntryButton(onTap: _openGroupsPage),
@@ -296,92 +559,6 @@ class _TasksPageState extends State<TasksPage> {
                 ],
               ),
             ),
-            if (!selectionActive) ...<Widget>[
-              const SizedBox(height: 16),
-              ListToolbar(
-                searchController: _searchController,
-                searchHint: copy.tasksSearchHint,
-                tags: tags,
-                selectedTagIds: _query.tagIds,
-                untaggedOnly: _query.untaggedOnly,
-                archivedView: _query.archived,
-                archivedCount: archivedCount,
-                ascending: _query.ascending,
-                sortOptions: <String>[
-                  copy.tasksSortCreated,
-                  copy.tasksSortName,
-                  copy.tasksSortLastUsed,
-                ],
-                selectedSort: _query.sort.index,
-                onSearch: (String value) =>
-                    setState(() => _query = _query.copyWith(search: value)),
-                onToggleTag: (String id) {
-                  final Set<String> next = <String>{..._query.tagIds};
-                  if (!next.remove(id)) {
-                    next.add(id);
-                  }
-                  setState(
-                    () => _query = _query.copyWith(
-                      tagIds: next,
-                      untaggedOnly: false,
-                    ),
-                  );
-                },
-                onUntagged: () => setState(
-                  () => _query = _query.copyWith(
-                    untaggedOnly: !_query.untaggedOnly,
-                    tagIds: const <String>{},
-                  ),
-                ),
-                onClearTags: () => setState(
-                  () => _query = _query.copyWith(
-                    tagIds: const <String>{},
-                    untaggedOnly: false,
-                  ),
-                ),
-                onAscending: () => setState(
-                  () => _query = _query.copyWith(ascending: !_query.ascending),
-                ),
-                onSort: (int index) => setState(
-                  () => _query = _query.copyWith(
-                    sort: TaskSortField.values[index],
-                  ),
-                ),
-                onArchived: () => setState(
-                  () => _query = _query.copyWith(archived: !_query.archived),
-                ),
-                onManageTags: () =>
-                    showTagManagerSheet(context, scope: TagScope.task),
-              ),
-              if (_query.archived) ...<Widget>[
-                const SizedBox(height: 12),
-                AppCard(
-                  showShadow: false,
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                  color: palette.cardSubtle,
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        Icons.info_outline_rounded,
-                        size: 15,
-                        color: palette.textTertiary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          copy.tasksArchiveHint,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            height: 1.35,
-                            color: palette.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
             // 首次使用的引导卡：只在新装机、还没有自己的计时项时出现
             if (state.shouldShowGuide) ...<Widget>[
               const SizedBox(height: 14),
@@ -403,19 +580,9 @@ class _TasksPageState extends State<TasksPage> {
             const SizedBox(height: 22),
             if (tasks.isEmpty)
               EmptyState(
-                icon: _query.archived
-                    ? Icons.inventory_2_outlined
-                    : Icons.timer_outlined,
-                title: _query.archived
-                    ? copy.tasksArchivedEmpty
-                    : (_query.hasFilter
-                          ? copy.tasksFilterEmptyTitle
-                          : copy.tasksEmptyTitle),
-                message: _query.archived
-                    ? copy.tasksArchiveHint
-                    : (_query.hasFilter
-                          ? copy.tasksFilterEmptyMessage
-                          : copy.tasksEmptyMessage),
+                icon: Icons.timer_outlined,
+                title: copy.tasksEmptyTitle,
+                message: copy.tasksEmptyMessage,
               )
             else
               LayoutBuilder(
@@ -433,10 +600,6 @@ class _TasksPageState extends State<TasksPage> {
                           width: width,
                           child: TaskCard(
                             task: task,
-                            tags: <Tag>[
-                              for (final String tagId in task.tagIds)
-                                if (state.tagById(tagId) case final Tag t) t,
-                            ],
                             isSample: AppState.isSampleTaskId(task.id),
                             selectionMode: selectionActive,
                             selected: selected.contains(task.id),
@@ -451,8 +614,7 @@ class _TasksPageState extends State<TasksPage> {
                 },
               ),
             const SizedBox(height: 4),
-            if (!selectionActive && !_query.archived)
-              _AddTaskCard(onTap: () => _openTaskEditor()),
+            if (!selectionActive) _AddTaskCard(onTap: () => _openTaskEditor()),
             // 给底部的迷你计时条留出滚动空间，别让最后一张卡被挡住
             const SizedBox(height: 76),
           ],
@@ -460,14 +622,7 @@ class _TasksPageState extends State<TasksPage> {
         Positioned(
           left: AppDimens.pagePadding,
           right: AppDimens.pagePadding,
-          // MainShell 在手机上已经把内容区抬到导航栏（含手势区）之上，
-          // 这里只需要留 12dp 呼吸位；再叠一次 viewPadding / 导航高度，
-          // 计时条就会被抬到半空中。平板上没有底栏，才自行避让手势区。
-          bottom:
-              12 +
-              (MainShellScope.hasBottomNavOf(context)
-                  ? 0
-                  : MediaQuery.viewPaddingOf(context).bottom),
+          bottom: 88 + MediaQuery.viewPaddingOf(context).bottom,
           child: const TimerMiniBar(),
         ),
       ],

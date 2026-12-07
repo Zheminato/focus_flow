@@ -1,20 +1,15 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
-import '../../shared/utils/time_compat.dart';
 
+import '../utils/time_compat.dart';
+import 'plan_reminder.dart';
 import 'quadrant.dart';
 
-/// 一条「计划」。
-///
-/// 计划是「某天某个时刻要做的一件事」，可以分象限、可以标记完成，
-/// 四象限页和首页的「今天的事」都读这份数据。
-///
-/// 与「计时」的关系是：完全无关。
-/// 计时页放的是「高数 45 分钟」这类可以反复用的计时项，不进计划、不进四象限。
-///
-/// V1.1.0 起计划还承载三件事，字段全部可选，老数据读出来就是原来的样子：
-/// - **时间段**：[endAt] 为空表示只有一个时刻，有值就是一段；
-/// - **重复**：[seriesId] + [occurrenceKey] 标明这一期属于哪个系列的哪个槽位；
-/// - **未安排**：[scheduled] 为 false 时 `at` 只是占位，日历不展示它。
+enum PlanSchedule { single, deadline, daily }
+
+enum PlanStatus { pending, completed, abandoned }
+
+/// A scheduled planner item, a daily series template, or one edited occurrence.
 @immutable
 class PlanEntry {
   const PlanEntry({
@@ -23,314 +18,420 @@ class PlanEntry {
     required this.at,
     this.note = '',
     this.quadrant = Quadrant.importantNotUrgent,
-    this.isDone = false,
+    this.schedule = PlanSchedule.single,
+    this.deadline,
+    this.deadlineHasTime = false,
+    bool isDone = false,
+    PlanStatus? status,
     required this.createdAt,
-    this.endAt,
-    this.allDay = false,
-    this.scheduled = true,
     this.seriesId,
-    this.occurrenceKey,
-    this.isException = false,
-    this.archived = false,
-    this.remindBeforeMinutes = remindOff,
-    this.remindDue = false,
-    this.tagIds = const <String>[],
-    this.lastUsedAt,
-    this.updatedAt,
-  });
-
-  /// 「不提醒」的哨兵值。用 -1 而不是 0：0 表示「开始的那一刻提醒」。
-  static const int remindOff = -1;
+    this.occurrenceDay,
+    this.chainOrdinal,
+    this.chainTouched = false,
+    this.suppressed = false,
+    this.skipped = false,
+    this.recurrenceSpec,
+    this.seriesRevisions,
+    this.seriesStopsOn,
+    this.seriesArchived = false,
+    this.reminderMinutes,
+    this.reminderRules = const [],
+  }) : status = status ?? (isDone ? PlanStatus.completed : PlanStatus.pending);
 
   final String id;
-
   final String title;
 
-  /// 计划时刻（含日期与具体时间）。
-  ///
-  /// [scheduled] 为 false 时这里只是创建时刻的占位，不参与排序与日历。
+  /// Scheduled work time (or anchor time of a daily series).
   final DateTime at;
-
-  /// 备注，可为空
   final String note;
-
-  /// 所属四象限
   final Quadrant quadrant;
-
-  final bool isDone;
-
+  final PlanSchedule schedule;
+  final PlanStatus status;
   final DateTime createdAt;
 
-  /// 结束时刻；为空表示「只有一个时刻」
-  final DateTime? endAt;
+  /// Hard due moment, independent of the time at which work is scheduled.
+  final DateTime? deadline;
+  final bool deadlineHasTime;
 
-  /// 全天任务：周视图放在顶部全天区，不占时间轴
-  final bool allDay;
+  /// Date-only due dates remain actionable through the entire local date.
+  DateTime? get effectiveDeadline => dueMoment(deadline, deadlineHasTime);
 
-  /// 是否已经安排到具体日期。false = 未安排任务
-  final bool scheduled;
+  bool isOverdueAt(DateTime instant) =>
+      !isExcluded &&
+      status == PlanStatus.pending &&
+      (effectiveDeadline?.isBefore(instant) ?? false);
 
-  /// 所属重复系列；单次计划为空
+  static DateTime? dueMoment(DateTime? value, bool hasTime) {
+    final local = value?.toLocal();
+    if (local == null || hasTime) return local;
+    return DateTime(
+      local.year,
+      local.month,
+      local.day + 1,
+    ).subtract(const Duration(microseconds: 1));
+  }
+
+  static bool inferDeadlineTime(DateTime? value) =>
+      value != null && (value.hour != 23 || value.minute != 59);
+
+  /// Template identity and logical original local date, unchanged by postponing.
   final String? seriesId;
+  final DateTime? occurrenceDay;
+  final int? chainOrdinal;
+  final bool chainTouched;
 
-  /// 系列内的槽位键（`yyyy-MM-dd`）。
-  ///
-  /// 移动某一期只改 [at]，**不改这个键**——原日期因此不会再次生成。
-  final String? occurrenceKey;
+  /// An explicitly deleted occurrence is retained as a private exclusion; it
+  /// must not reappear when its template projects dates or after a sync/restore.
+  final bool suppressed;
 
-  /// 这一期被单独改过：「修改整个系列」时必须跳过，不能静默覆盖
-  final bool isException;
+  /// An excluded recurrence exception, not abandonment of the task.
+  final bool skipped;
 
-  /// 归档：不删除、不丢历史，只是从普通列表与日历里隐藏
-  final bool archived;
+  bool get isExcluded => suppressed || skipped;
 
-  /// 开始前提醒的分钟数；[remindOff] 表示关闭
-  final int remindBeforeMinutes;
+  /// Versioned planner metadata; legacy daily templates have no explicit rule.
+  final String? recurrenceSpec;
 
-  /// 到期提醒开关
-  final bool remindDue;
+  /// Versioned fixed-rule snapshots keyed by effective original civil date.
+  final String? seriesRevisions;
+  final DateTime? seriesStopsOn;
+  final bool seriesArchived;
+  final int? reminderMinutes;
+  final List<PlanReminder> reminderRules;
 
-  /// 挂在这一条计划上的标签 id（属于计划那一套标签）
-  final List<String> tagIds;
+  Iterable<PlanReminder> get effectiveReminderRules => reminderRules.isNotEmpty
+      ? reminderRules
+      : [if (reminderMinutes case final int n) PlanReminder.scheduled(n)];
 
-  /// 最近一次「真正用到」这条计划的时刻。
-  ///
-  /// 只在用户编辑、完成、开始计时这类有效操作时更新；
-  /// 打开列表、翻日历都不算，否则「按最近使用排序」会退化成「按查看排序」。
-  final DateTime? lastUsedAt;
-
-  /// 最后修改时间（同步与冲突裁决用）
-  final DateTime? updatedAt;
-
-  /// 所属日期（只保留年月日），用于按天分组
-  DateTime get day => DateUtils.dateOnly(at);
-
-  /// 是否是重复计划的一期
-  bool get isRecurring => seriesId != null;
-
-  /// 有没有具体时间段
-  bool get hasSpan => endAt != null && endAt!.isAfter(at);
-
-  /// 是否设置了开始前提醒
-  bool get hasLeadReminder =>
-      remindBeforeMinutes >= 0 && remindBeforeMinutes <= maxRemindMinutes;
-
-  /// 提前提醒的上限：7 天。再长就不叫「开始前提醒」了。
-  static const int maxRemindMinutes = 7 * 24 * 60;
+  bool get isDone => status == PlanStatus.completed;
+  bool get isOccurrence => seriesId != null && occurrenceDay != null;
+  DateTime get day => DateUtils.dateOnly(at.toLocal());
 
   PlanEntry copyWith({
+    String? id,
     String? title,
     DateTime? at,
     String? note,
     Quadrant? quadrant,
     bool? isDone,
-    Object? endAt = _unset,
-    bool? allDay,
-    bool? scheduled,
-    Object? seriesId = _unset,
-    Object? occurrenceKey = _unset,
-    bool? isException,
-    bool? archived,
-    int? remindBeforeMinutes,
-    bool? remindDue,
-    List<String>? tagIds,
-    Object? lastUsedAt = _unset,
-    DateTime? updatedAt,
+    PlanStatus? status,
+    PlanSchedule? schedule,
+    Object? deadline = _unset,
+    bool? deadlineHasTime,
+    String? seriesId,
+    DateTime? occurrenceDay,
+    int? chainOrdinal,
+    bool? chainTouched,
+    bool? suppressed,
+    bool? skipped,
+    Object? recurrenceSpec = _unset,
+    Object? seriesRevisions = _unset,
+    Object? seriesStopsOn = _unset,
+    bool? seriesArchived,
+    Object? reminderMinutes = _unset,
+    List<PlanReminder>? reminderRules,
   }) {
     return PlanEntry(
-      id: id,
+      id: id ?? this.id,
       title: title ?? this.title,
       at: at ?? this.at,
       note: note ?? this.note,
       quadrant: quadrant ?? this.quadrant,
-      isDone: isDone ?? this.isDone,
+      status:
+          status ??
+          (isDone == null
+              ? this.status
+              : isDone
+              ? PlanStatus.completed
+              : PlanStatus.pending),
+      schedule: schedule ?? this.schedule,
+      deadline: identical(deadline, _unset)
+          ? this.deadline
+          : deadline as DateTime?,
+      deadlineHasTime: deadlineHasTime ?? this.deadlineHasTime,
       createdAt: createdAt,
-      endAt: identical(endAt, _unset) ? this.endAt : endAt as DateTime?,
-      allDay: allDay ?? this.allDay,
-      scheduled: scheduled ?? this.scheduled,
-      seriesId:
-          identical(seriesId, _unset) ? this.seriesId : seriesId as String?,
-      occurrenceKey: identical(occurrenceKey, _unset)
-          ? this.occurrenceKey
-          : occurrenceKey as String?,
-      isException: isException ?? this.isException,
-      archived: archived ?? this.archived,
-      remindBeforeMinutes: remindBeforeMinutes ?? this.remindBeforeMinutes,
-      remindDue: remindDue ?? this.remindDue,
-      tagIds: tagIds ?? this.tagIds,
-      lastUsedAt: identical(lastUsedAt, _unset)
-          ? this.lastUsedAt
-          : lastUsedAt as DateTime?,
-      updatedAt: updatedAt ?? this.updatedAt,
+      seriesId: seriesId ?? this.seriesId,
+      occurrenceDay: occurrenceDay ?? this.occurrenceDay,
+      chainOrdinal: chainOrdinal ?? this.chainOrdinal,
+      chainTouched: chainTouched ?? this.chainTouched,
+      suppressed: suppressed ?? this.suppressed,
+      skipped: skipped ?? this.skipped,
+      recurrenceSpec: identical(recurrenceSpec, _unset)
+          ? this.recurrenceSpec
+          : recurrenceSpec as String?,
+      seriesRevisions: identical(seriesRevisions, _unset)
+          ? this.seriesRevisions
+          : seriesRevisions as String?,
+      seriesStopsOn: identical(seriesStopsOn, _unset)
+          ? this.seriesStopsOn : seriesStopsOn as DateTime?,
+      seriesArchived: seriesArchived ?? this.seriesArchived,
+      reminderMinutes: identical(reminderMinutes, _unset)
+          ? this.reminderMinutes
+          : reminderMinutes as int?,
+      reminderRules: reminderRules == null
+          ? this.reminderRules
+          : List.unmodifiable(reminderRules),
     );
   }
 
-  static const Object _unset = Object();
+  static const _unset = Object();
+  static const occurrencePrefix = '@ffocc/';
+  static const chainPrefix = '@ffchain/';
 
-  Map<String, Object?> toJson() {
+  static bool isReservedOccurrenceId(String id) =>
+      id.startsWith(occurrencePrefix) || id.startsWith(chainPrefix);
+
+  /// Unlike fixed occurrences, the identity of a completion-based instance
+  /// belongs to the sequence, not the date it first lands on.
+  static String chainOccurrenceId(String seriesId, int ordinal) {
+    if (seriesId.isEmpty || ordinal < 1) {
+      throw ArgumentError('Invalid completion occurrence identity.');
+    }
+    return '$chainPrefix${Uri.encodeComponent(seriesId)}/$ordinal';
+  }
+
+  static ({String seriesId, int ordinal})? parseChainOccurrenceId(String id) {
+    if (!id.startsWith(chainPrefix)) return null;
+    final value = id.substring(chainPrefix.length);
+    final slash = value.indexOf('/');
+    if (slash < 1) return null;
+    final ordinal = int.tryParse(value.substring(slash + 1));
+    if (ordinal == null || ordinal < 1) return null;
+    try {
+      final seriesId = Uri.decodeComponent(value.substring(0, slash));
+      return chainOccurrenceId(seriesId, ordinal) == id
+          ? (seriesId: seriesId, ordinal: ordinal)
+          : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static String dayKey(DateTime day) => '${day.year}-${day.month}-${day.day}';
+
+  static DateTime? parseDayKey(Object? key) {
+    if (key is! String) return null;
+    final parts = key.split('-');
+    if (parts.length != 3) return null;
+    final year = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    final day = int.tryParse(parts[2]);
+    if (year == null ||
+        year < 1 ||
+        year > 9999 ||
+        month == null ||
+        month < 1 ||
+        month > 12 ||
+        day == null ||
+        day < 1 ||
+        day > 31)
+      return null;
+    final date = DateTime(year, month, day);
+    return date.year == year && date.month == month && date.day == day
+        ? date
+        : null;
+  }
+
+  static String occurrenceId(String seriesId, DateTime day) =>
+      '$occurrencePrefix${Uri.encodeComponent(seriesId)}/${dayKey(day)}';
+
+  static ({String seriesId, DateTime day})? parseOccurrenceId(String id) {
+    if (!id.startsWith(occurrencePrefix)) return null;
+    final value = id.substring(occurrencePrefix.length);
+    final separator = value.indexOf('/');
+    if (separator <= 0) return null;
+    final day = parseDayKey(value.substring(separator + 1));
+    if (day == null) return null;
+    try {
+      final series = Uri.decodeComponent(value.substring(0, separator));
+      if (occurrenceId(series, day) != id) return null;
+      return (seriesId: series, day: day);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Non-legacy fields are also stored as one nullable SQL column.
+  Map<String, Object?> plannerMetadata() {
     return <String, Object?>{
-      'id': id,
-      'title': title,
-      'at': at.toUtc().toIso8601String(),
-      'note': note,
-      'quadrant': quadrant.name,
-      'isDone': isDone,
-      'createdAt': createdAt.toUtc().toIso8601String(),
-      'endAt': endAt?.toUtc().toIso8601String(),
-      'allDay': allDay,
-      'scheduled': scheduled,
-      'seriesId': seriesId,
-      'occurrenceKey': occurrenceKey,
-      'isException': isException,
-      'archived': archived,
-      'remindBefore': remindBeforeMinutes,
-      'remindDue': remindDue,
-      'tagIds': tagIds,
-      'lastUsedAt': lastUsedAt?.toUtc().toIso8601String(),
-      'updatedAt': updatedAt?.toUtc().toIso8601String(),
+      if (schedule != PlanSchedule.single) 'schedule': schedule.name,
+      if (status == PlanStatus.abandoned) 'status': status.name,
+      if (deadline != null) 'deadline': deadline!.toUtc().toIso8601String(),
+      if (deadline != null) 'deadlineHasTime': deadlineHasTime,
+      if (isOccurrence) 'seriesId': seriesId,
+      if (isOccurrence) 'occurrenceDay': dayKey(occurrenceDay!),
+      if (isOccurrence && chainOrdinal != null) 'r2ChainOrdinal': chainOrdinal,
+      if (chainOrdinal != null && chainTouched) 'r2ChainTouched': true,
+      if (isOccurrence && suppressed) 'suppressed': true,
+      if (isOccurrence && skipped) 'r2SkippedV1': true,
+      if (recurrenceSpec != null) 'r2RecurrenceV1': recurrenceSpec,
+      if (!isOccurrence && seriesRevisions != null)
+        'r2SeriesRevisionsV1': seriesRevisions,
+      if (!isOccurrence && seriesStopsOn != null)
+        'r2SeriesStopsOnV1': dayKey(seriesStopsOn!),
+      if (!isOccurrence && seriesArchived) 'r2SeriesArchivedV1': true,
+      if (reminderMinutes != null) 'r2ReminderMinutes': reminderMinutes,
+      if (reminderRules.isNotEmpty)
+        'r2ReminderRulesV1': reminderRules
+            .map((rule) => rule.toJson())
+            .toList(),
     };
   }
 
-  /// 返回 null 表示这条数据不可用，由上层跳过，不影响其余条目。
-  ///
-  /// 兼容 V1.0.0 及更早的备份：没有新字段时按「单次、已安排、无提醒」读入。
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'title': title,
+    'at': at.toUtc().toIso8601String(),
+    'note': note,
+    'quadrant': quadrant.name,
+    'isDone': isDone,
+    'createdAt': createdAt.toUtc().toIso8601String(),
+    ...plannerMetadata(),
+  };
+
   static PlanEntry? fromJson(Object? json) {
-    if (json is! Map) {
+    if (json is! Map) return null;
+    final id = json['id'];
+    final title = json['title'];
+    final at = parseCompatDateTime(json['at']);
+    if (id is! String || id.isEmpty || title is! String || at == null)
       return null;
-    }
-    final Object? id = json['id'];
-    final Object? title = json['title'];
-    final Object? at = json['at'];
-    if (id is! String || id.isEmpty || title is! String) {
+    final parsedId = parseOccurrenceId(id);
+    final incomingParent = json['seriesId'];
+    final incomingDate = parseDayKey(json['occurrenceDay']);
+    // Logical identity comes from a valid canonical occurrence ID. Older
+    // clients may have round-tripped the row while dropping metadata.
+    final chain = parseChainOccurrenceId(id);
+    if (id.startsWith(chainPrefix) &&
+        (chain == null ||
+            incomingParent != chain.seriesId ||
+            incomingDate == null ||
+            json['r2ChainOrdinal'] != chain.ordinal))
       return null;
-    }
-    final DateTime? atTime = at is String ? parseCompatDateTime(at) : null;
-    if (atTime == null) {
-      return null;
-    }
-    final Object? createdAt = json['createdAt'];
-    final DateTime? createdTime = parseCompatDateTime(createdAt);
-    final DateTime? endAt = parseCompatDateTime(json['endAt']);
-    final Object? rawSeries = json['seriesId'];
-    final Object? rawKey = json['occurrenceKey'];
-    final Object? rawUpdated = json['updatedAt'];
+    final fixed =
+        parsedId != null &&
+            (incomingParent == null || incomingParent == parsedId.seriesId) &&
+            (incomingDate == null || incomingDate == parsedId.day)
+        ? parsedId
+        : null;
+    final occurrence = chain == null
+        ? fixed
+        : (seriesId: chain.seriesId, day: incomingDate!);
+    final date = parseCompatDateTime(json['deadline']);
+    final scheduleName = json['schedule'];
+    final schedule =
+        occurrence != null || scheduleName == PlanSchedule.daily.name
+        ? PlanSchedule.daily
+        : scheduleName == PlanSchedule.deadline.name && date != null
+        ? PlanSchedule.deadline
+        : PlanSchedule.single;
     return PlanEntry(
       id: id,
       title: title,
-      at: atTime,
-      note: json['note'] is String ? json['note']! as String : '',
-      quadrant: _quadrantOf(json['quadrant']),
-      isDone: json['isDone'] == true,
-      createdAt: createdTime ?? atTime,
-      endAt: endAt,
-      allDay: json['allDay'] == true,
-      scheduled: json['scheduled'] != false,
-      seriesId: rawSeries is String && rawSeries.isNotEmpty ? rawSeries : null,
-      occurrenceKey: rawKey is String && rawKey.isNotEmpty ? rawKey : null,
-      isException: json['isException'] == true,
-      archived: json['archived'] == true,
-      remindBeforeMinutes: _remind(json['remindBefore']),
-      remindDue: json['remindDue'] == true,
-      tagIds: _tagIdsOf(json['tagIds']),
-      lastUsedAt: parseCompatDateTime(json['lastUsedAt']),
-      updatedAt: parseCompatDateTime(rawUpdated),
+      at: at,
+      note: json['note'] is String ? json['note'] as String : '',
+      status: json['status'] == PlanStatus.abandoned.name
+          ? PlanStatus.abandoned
+          : json['isDone'] == true ||
+                json['status'] == PlanStatus.completed.name
+          ? PlanStatus.completed
+          : PlanStatus.pending,
+      quadrant:
+          Quadrant.values
+              .where((value) => value.name == json['quadrant'])
+              .firstOrNull ??
+          Quadrant.importantNotUrgent,
+      schedule: schedule,
+      deadline: schedule == PlanSchedule.single ? null : date,
+      deadlineHasTime:
+          schedule != PlanSchedule.single &&
+          date != null &&
+          (json["deadlineHasTime"] == true ||
+              (json["deadlineHasTime"] == null && inferDeadlineTime(date))),
+      createdAt: parseCompatDateTime(json['createdAt']) ?? at,
+      seriesId: occurrence?.seriesId,
+      occurrenceDay: occurrence?.day,
+      chainOrdinal: chain?.ordinal,
+      chainTouched: chain != null && json['r2ChainTouched'] == true,
+      suppressed: occurrence != null && json['suppressed'] == true,
+      skipped: occurrence != null && json['r2SkippedV1'] == true,
+      recurrenceSpec:
+          schedule == PlanSchedule.daily &&
+              occurrence == null &&
+              json['r2RecurrenceV1'] is String
+          ? json['r2RecurrenceV1'] as String
+          : null,
+      seriesRevisions: schedule == PlanSchedule.daily &&
+              occurrence == null && json['r2SeriesRevisionsV1'] is String
+          ? json['r2SeriesRevisionsV1'] as String
+          : null,
+      seriesStopsOn: schedule == PlanSchedule.daily && occurrence == null &&
+              json['r2SeriesStopsOnV1'] is String
+          ? parseDayKey(json['r2SeriesStopsOnV1'] as String) : null,
+      seriesArchived: schedule == PlanSchedule.daily && occurrence == null &&
+          json['r2SeriesArchivedV1'] == true,
+      reminderRules: List.unmodifiable({
+        if (json['r2ReminderRulesV1'] case final List values)
+          for (final value in values)
+            if (PlanReminder.fromJson(value) case final rule?) rule,
+      }),
+      reminderMinutes: switch (json['r2ReminderMinutes']) {
+        final int m when m >= 0 => m,
+        _ => null,
+      },
     );
   }
 
-  static List<String> _tagIdsOf(Object? value) {
-    if (value is! List) {
-      return const <String>[];
-    }
-    final List<String> ids = <String>[];
-    for (final Object? item in value) {
-      if (item is String && item.isNotEmpty && !ids.contains(item)) {
-        ids.add(item);
-      }
-    }
-    return List<String>.unmodifiable(ids);
-  }
-
-  static int _remind(Object? value) {
-    if (value is int && value >= 0 && value <= maxRemindMinutes) {
-      return value;
-    }
-    if (value is num && value >= 0 && value <= maxRemindMinutes) {
-      return value.toInt();
-    }
-    return remindOff;
-  }
-
-  static Quadrant _quadrantOf(Object? value) {
-    if (value is String) {
-      for (final Quadrant quadrant in Quadrant.values) {
-        if (quadrant.name == value) {
-          return quadrant;
-        }
-      }
-    }
-    return Quadrant.importantNotUrgent;
-  }
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlanEntry &&
+          other.id == id &&
+          other.title == title &&
+          other.at == at &&
+          other.note == note &&
+          other.quadrant == quadrant &&
+          other.status == status &&
+          other.schedule == schedule &&
+          other.deadline == deadline &&
+          other.deadlineHasTime == deadlineHasTime &&
+          other.createdAt == createdAt &&
+          other.seriesId == seriesId &&
+          other.occurrenceDay == occurrenceDay &&
+          other.chainOrdinal == chainOrdinal &&
+          other.chainTouched == chainTouched &&
+          other.suppressed == suppressed &&
+          other.skipped == skipped &&
+          other.recurrenceSpec == recurrenceSpec &&
+          other.seriesRevisions == seriesRevisions &&
+          other.seriesStopsOn == seriesStopsOn &&
+          other.seriesArchived == seriesArchived &&
+          other.reminderMinutes == reminderMinutes &&
+          listEquals(other.reminderRules, reminderRules);
 
   @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) {
-      return true;
-    }
-    return other is PlanEntry &&
-        other.id == id &&
-        other.title == title &&
-        other.at == at &&
-        other.note == note &&
-        other.quadrant == quadrant &&
-        other.isDone == isDone &&
-        other.createdAt == createdAt &&
-        other.endAt == endAt &&
-        other.allDay == allDay &&
-        other.scheduled == scheduled &&
-        other.seriesId == seriesId &&
-        other.occurrenceKey == occurrenceKey &&
-        other.isException == isException &&
-        other.archived == archived &&
-        other.remindBeforeMinutes == remindBeforeMinutes &&
-        other.remindDue == remindDue &&
-        _sameIds(other.tagIds, tagIds) &&
-        other.lastUsedAt == lastUsedAt;
-  }
-
-  /// 标签 id 列表的相等判断（列表自带 == 是引用比较，这里按内容比）
-  static bool sameIds(List<String> a, List<String> b) => _sameIds(a, b);
-
-  static bool _sameIds(List<String> a, List<String> b) {
-    if (a.length != b.length) {
-      return false;
-    }
-    for (int i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  @override
-  int get hashCode => Object.hash(
-        id,
-        title,
-        at,
-        note,
-        quadrant,
-        isDone,
-        createdAt,
-        endAt,
-        allDay,
-        scheduled,
-        seriesId,
-        occurrenceKey,
-        isException,
-        archived,
-        remindBeforeMinutes,
-        remindDue,
-        Object.hashAll(tagIds),
-        lastUsedAt,
-      );
+  int get hashCode => Object.hashAll([
+    id,
+    title,
+    at,
+    note,
+    quadrant,
+    status,
+    schedule,
+    deadline,
+    deadlineHasTime,
+    createdAt,
+    seriesId,
+    occurrenceDay,
+    chainOrdinal,
+    chainTouched,
+    suppressed,
+    skipped,
+    recurrenceSpec,
+    seriesRevisions,
+    seriesStopsOn,
+    seriesArchived,
+    reminderMinutes,
+    Object.hashAll(reminderRules),
+  ]);
 }

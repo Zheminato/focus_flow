@@ -1170,8 +1170,6 @@ class MinimalCopy extends AppCopy {
 
   @override
   String get plansCalendarExpand => '展开月历';
-  @override
-  String get plansOpenCalendar => '日历';
 
   @override
   String get plansCalendarCollapse => '收起月历';
@@ -1225,29 +1223,6 @@ class MinimalCopy extends AppCopy {
 
   @override
   String notifRemaining(String time) => '还剩 $time';
-
-  // ---- 计时结束 / 计划提醒（V1.1.0）----
-
-  @override
-  String get notifCountdownTitleFallback => '倒计时';
-
-  @override
-  String get notifPomodoroTitleFallback => '番茄钟';
-
-  @override
-  String get notifCountdownFinished => '倒计时结束';
-
-  @override
-  String get notifWorkPhaseFinished => '这一轮专注结束了';
-
-  @override
-  String get notifBreakFinished => '休息结束';
-
-  @override
-  String planReminderLead(String minutes) => '$minutes 分钟后开始';
-
-  @override
-  String get planReminderDue => '计划到时间了';
 
   @override
   String get widgetTodayLabel => '今日专注';
@@ -1387,8 +1362,6 @@ class MinimalCopy extends AppCopy {
   @override String get firstSyncRemoteBody => '选择合并远端数据，或先上传本机数据。未经确认不会覆盖任何一端。';
   @override String get firstSyncMerge => '合并远端数据';
   @override String get firstSyncUploadFirst => '先上传本机数据';
-  @override String get syncFirstSyncHint =>
-      '云端已有其它设备的备份，请到 设置 → WebDAV 同步 选择合并方式';
   @override String syncSummary(int added, int updated, int deleted, int conflicts) => '新增 $added，更新 $updated，删除 $deleted，冲突 $conflicts';
   @override String get conflictsTitle => '同步冲突';
   @override String get conflictEmpty => '没有待处理冲突';

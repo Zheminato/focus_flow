@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../../features/timer/domain/timer_mode.dart';
+import '../../features/timer/r2/focus_activity_ledger.dart';
 import '../../shared/models/focus_session.dart';
+import '../../shared/models/plan_focus_link.dart';
 import '../database/focus_flow_database.dart';
 import '../database/write_queue.dart';
 import '../sync/sync_change_log.dart';
@@ -18,15 +22,22 @@ class SqliteFocusSessionRepository implements FocusSessionRepository {
   static Future<SqliteFocusSessionRepository> load(
     FocusFlowDatabase database,
   ) async {
+    await database.db.execute('''
+      CREATE TABLE IF NOT EXISTS r2_session_plan_links (
+        session_id TEXT PRIMARY KEY REFERENCES focus_sessions(id) ON DELETE CASCADE,
+        plan_id TEXT, title_snapshot TEXT NOT NULL
+      )
+    ''');
     final List<FocusSession> sessions = await _read(database);
     return SqliteFocusSessionRepository._(database, sessions);
   }
 
   static Future<List<FocusSession>> _read(FocusFlowDatabase database) async {
-    final List<Map<String, Object?>> rows = await database.db.query(
-      'focus_sessions',
-      orderBy: 'started_at DESC',
-    );
+    final rows = await database.db.rawQuery('''
+      SELECT s.*, l.plan_id AS r2_plan_id, l.title_snapshot AS r2_plan_title
+      FROM focus_sessions s LEFT JOIN r2_session_plan_links l ON l.session_id = s.id
+      ORDER BY s.started_at DESC
+    ''');
     final List<FocusSession> sessions = <FocusSession>[];
     for (final Map<String, Object?> row in rows) {
       final FocusSession? session = _fromRow(row);
@@ -50,19 +61,22 @@ class SqliteFocusSessionRepository implements FocusSessionRepository {
       return;
     }
     _sessions.insert(0, session);
-    _writes.add(() => _database.db.transaction((Transaction txn) async {
-      await txn.insert(
-        'focus_sessions',
-        _toRow(session),
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
-      await SyncChangeLog.upsert(
-        txn,
-        entity: 'sessions',
-        id: session.id,
-        payload: session.toJson(),
-      );
-    }));
+    _writes.add(
+      () => _database.db.transaction((Transaction txn) async {
+        await txn.insert(
+          'focus_sessions',
+          _toRow(session),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        await _persistPlanLink(txn, session);
+        await SyncChangeLog.upsert(
+          txn,
+          entity: 'sessions',
+          id: session.id,
+          payload: session.toJson(),
+        );
+      }),
+    );
   }
 
   @override
@@ -82,10 +96,7 @@ class SqliteFocusSessionRepository implements FocusSessionRepository {
   ///
   /// 历史记录只追加不覆盖，但导入是「整体替换」，
   /// 所以这里连 id 冲突都不需要处理：表是空的。
-  Future<void> replaceAllIn(
-    Transaction txn,
-    List<FocusSession> items,
-  ) async {
+  Future<void> replaceAllIn(Transaction txn, List<FocusSession> items) async {
     await txn.delete('focus_sessions');
     for (final FocusSession session in items) {
       await txn.insert(
@@ -93,6 +104,7 @@ class SqliteFocusSessionRepository implements FocusSessionRepository {
         _toRow(session),
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      await _persistPlanLink(txn, session);
       await SyncChangeLog.upsert(
         txn,
         entity: 'sessions',
@@ -100,6 +112,52 @@ class SqliteFocusSessionRepository implements FocusSessionRepository {
         payload: session.toJson(),
       );
     }
+  }
+
+  static Future<void> applySnapshotRowIn(
+    Transaction txn,
+    FocusSession session,
+  ) async {
+    await txn.insert(
+      'focus_sessions',
+      _toRow(session),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await _persistPlanLink(txn, session);
+  }
+
+  static Future<void> _persistPlanLink(
+    Transaction txn,
+    FocusSession session,
+  ) async {
+    final link = session.planLink;
+    if (link == null) return;
+    await txn.insert('r2_session_plan_links', {
+      'session_id': session.id,
+      'plan_id': link.planId,
+      'title_snapshot': link.titleSnapshot,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  /// For destructive planner undo only. Old databases and isolated fixtures
+  /// without a link table have no recorded plan association.
+  static Future<bool> hasPlanHistory(
+    DatabaseExecutor executor,
+    String planId,
+  ) async {
+    final tables = await executor.rawQuery(
+      'SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?',
+      ['table', 'r2_session_plan_links'],
+    );
+    if (tables.isEmpty) return false;
+    final links = await executor.query(
+      'r2_session_plan_links',
+      columns: ['session_id'],
+      where: 'plan_id = ?',
+      whereArgs: [planId],
+      limit: 1,
+    );
+    return links.isNotEmpty;
   }
 
   static Map<String, Object?> _toRow(FocusSession session) {
@@ -111,6 +169,11 @@ class SqliteFocusSessionRepository implements FocusSessionRepository {
       'started_at': session.startedAt.millisecondsSinceEpoch,
       'ended_at': session.endedAt.millisecondsSinceEpoch,
       'actual_focus_seconds': session.actualFocusSeconds,
+      'activity_intervals': session.focusIntervals == null
+          ? null
+          : jsonEncode([
+              for (final span in session.focusIntervals!) span.toJson(),
+            ]),
       'target_seconds': session.targetSeconds,
       'completed': session.isCompleted ? 1 : 0,
       'completion_reason': session.completionReason.storageValue,
@@ -143,10 +206,15 @@ class SqliteFocusSessionRepository implements FocusSessionRepository {
       id: id,
       taskId: taskId is String && taskId.isNotEmpty ? taskId : null,
       taskTitleSnapshot: title,
+      planLink: PlanFocusLink.fromJson({
+        'planId': row['r2_plan_id'],
+        'titleSnapshot': row['r2_plan_title'],
+      }),
       mode: mode,
       startedAt: DateTime.fromMillisecondsSinceEpoch(startedAt),
       endedAt: DateTime.fromMillisecondsSinceEpoch(endedAt),
       actualFocusSeconds: actual,
+      focusIntervals: _decodeIntervals(row['activity_intervals'], actual),
       targetSeconds: _int(row['target_seconds']),
       completionReason: FocusEndReason.fromStorage(
         row['completion_reason'] as String?,
@@ -157,6 +225,21 @@ class SqliteFocusSessionRepository implements FocusSessionRepository {
           ? DateTime.fromMillisecondsSinceEpoch(createdAt)
           : DateTime.fromMillisecondsSinceEpoch(endedAt),
     );
+  }
+
+  static List<FocusActivityInterval>? _decodeIntervals(
+    Object? raw,
+    int seconds,
+  ) {
+    if (raw is! String) return null;
+    try {
+      return FocusActivityInterval.decode(
+        jsonDecode(raw),
+        expectedSeconds: seconds,
+      );
+    } on FormatException {
+      return null;
+    }
   }
 
   static int _int(Object? value) {

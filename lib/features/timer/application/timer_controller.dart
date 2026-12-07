@@ -7,7 +7,9 @@ import '../../../shared/models/task_item.dart';
 import '../../../shared/models/task_timer_config.dart';
 import '../../../shared/utils/clock.dart';
 import '../data/timer_state_store.dart';
+import '../../../shared/models/plan_focus_link.dart';
 import '../domain/pomodoro_phase.dart';
+import '../r2/focus_activity_ledger.dart';
 import '../domain/timer_mode.dart';
 import '../domain/timer_session_result.dart';
 import '../domain/timer_state.dart';
@@ -29,7 +31,8 @@ class TimerController extends ChangeNotifier {
     this.store,
     this.onSessionFinished,
     TimerState? initialState,
-  }) : _state = initialState ?? TimerState.initial();
+  }) : _state = initialState ?? TimerState.initial(),
+       _lastCountdownMinutes = _legacyCountdownPreset(initialState);
 
   /// 自定义倒计时：下限 1 分钟
   static const int minCountdownMinutes = 1;
@@ -63,19 +66,12 @@ class TimerController extends ChangeNotifier {
   /// 那时还拿不到 AppState，回调是随后才装上的。
   void Function(TimerSessionResult result)? onSessionFinished;
 
-  /// 自然到点（倒计时归零 / 番茄钟阶段结束）的回调。
-  ///
-  /// 手动「结束」不走这里。用于补发系统完成通知——
-  /// 原生闹钟路径已经会发，但应用在前台时 Dart ticker 先到点，
-  /// 闹钟会被取消，必须由 Dart 这边补上。
-  void Function()? onCompleted;
-
   TimerState _state;
   Timer? _ticker;
   Future<void> _saveChain = Future<void>.value();
   bool _disposed = false;
   bool _restoreFailed = false;
-  int _lastCountdownMinutes = defaultCountdownMinutes;
+  int _lastCountdownMinutes;
 
   /// 当前这次会话使用的配置快照。
   ///
@@ -155,15 +151,7 @@ class TimerController extends ChangeNotifier {
   }
 
   /// 当前倒计时选中的分钟数
-  int get countdownMinutes {
-    if (_state.mode == TimerMode.countdown && _state.targetSeconds > 0) {
-      final int minutes = (_state.targetSeconds / 60).round();
-      if (minutes >= minCountdownMinutes && minutes <= maxCountdownMinutes) {
-        return minutes;
-      }
-    }
-    return _lastCountdownMinutes;
-  }
+  int get countdownMinutes => _lastCountdownMinutes;
 
   /// 番茄钟接下来该进哪个休息阶段
   PomodoroPhase get nextBreakPhase => _breakAfter(_state.completedWorkRounds);
@@ -231,11 +219,11 @@ class TimerController extends ChangeNotifier {
       // 空闲状态不可能还挂着一个运行中的组（数据来自半个写操作或旧版本）
       _group = null;
     }
-    if (_state.mode == TimerMode.countdown && _state.targetSeconds > 0) {
-      _lastCountdownMinutes = countdownMinutes;
-    }
+    _restoreConfiguration(data);
     _normalize(restored: true);
-    if (alreadySettled && _state.status == TimerStatus.finished) {
+    if (alreadySettled &&
+        _state.status == TimerStatus.finished &&
+        (_state.mode != TimerMode.pomodoro || !_state.phase.isBreak)) {
       // 结算已经落盘、但记录可能还没写进库（进程在这中间被杀）：
       // 这里补发一次，记录 id 是确定性的，重复提交不会多出一条。
       //
@@ -254,6 +242,7 @@ class TimerController extends ChangeNotifier {
       _emitSession(
         settledSeconds,
         reason: _inferredFinishedReason(settledSeconds),
+        focusIntervals: _state.focusIntervals,
         sessionStartedAt: _state.sessionStartedAt,
       );
     }
@@ -271,7 +260,7 @@ class TimerController extends ChangeNotifier {
   void _clampFutureStart(DateTime now) {
     final DateTime? start = _state.startedAt;
     if (start != null && start.isAfter(now)) {
-      _state = _state.copyWith(startedAt: now);
+      _state = _state.copyWith(startedAt: now, focusIntervals: null);
     }
   }
 
@@ -325,7 +314,7 @@ class TimerController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   /// 开始（已完成状态下再次调用等于「再来一轮」）
-  void start() {
+  void start({bool retainPlan = false}) {
     if (_state.status == TimerStatus.running) {
       return;
     }
@@ -340,13 +329,17 @@ class TimerController extends ChangeNotifier {
     }
 
     final DateTime now = clock.now();
+    final clearPreviousPlan =
+        _state.status == TimerStatus.finished && !retainPlan && _group == null;
     _state = _state.copyWith(
+      planLink: clearPreviousPlan ? null : _state.planLink,
       status: TimerStatus.running,
       targetSeconds: _targetFor(_state.mode, _state.phase),
       accumulatedSeconds: 0,
       startedAt: now,
       completionHandled: false,
       resultSeconds: null,
+      focusIntervals: const <FocusActivityInterval>[],
       // 这一段专注从此刻开始：历史记录的归属日期按这个时间算
       sessionStartedAt: now,
     );
@@ -373,6 +366,7 @@ class TimerController extends ChangeNotifier {
       status: TimerStatus.paused,
       accumulatedSeconds: elapsed,
       startedAt: null,
+      focusIntervals: _closedFocusIntervals(elapsed),
     );
     _stopTicker();
     _persist();
@@ -385,7 +379,16 @@ class TimerController extends ChangeNotifier {
       return;
     }
     final DateTime now = clock.now();
-    _state = _state.copyWith(status: TimerStatus.running, startedAt: now);
+    final previous = _state.focusIntervals;
+    final overlapsPrior =
+        previous != null &&
+        previous.isNotEmpty &&
+        now.isBefore(previous.last.end);
+    _state = _state.copyWith(
+      status: TimerStatus.running,
+      startedAt: now,
+      focusIntervals: overlapsPrior ? null : previous,
+    );
     _ensureTicker();
     _persist();
     _safeNotify();
@@ -415,6 +418,7 @@ class TimerController extends ChangeNotifier {
       startedAt: null,
       completionHandled: true,
       resultSeconds: elapsed,
+      focusIntervals: _closedFocusIntervals(elapsed),
     );
     _stopTicker();
     _persist();
@@ -423,6 +427,7 @@ class TimerController extends ChangeNotifier {
       elapsed,
       reason: FocusEndReason.earlyStop,
       sessionStartedAt: _state.sessionStartedAt,
+      focusIntervals: _state.focusIntervals,
     );
     // 正计时靠「结束本次」算跑完，这里也要接下一项
     _advanceGroup();
@@ -443,8 +448,10 @@ class TimerController extends ChangeNotifier {
         _state.phase == PomodoroPhase.work &&
         _state.status.isActive;
     final DateTime? sessionStart = _state.sessionStartedAt;
+    final intervalsBeforeReset = _closedFocusIntervals(invested);
     final int target = _state.targetSeconds;
     final String? groupId = _group?.id;
+    final planBeforeReset = _state.planLink;
 
     _stopTicker();
     _group = null;
@@ -459,6 +466,7 @@ class TimerController extends ChangeNotifier {
       completionHandled: false,
       resultSeconds: null,
       sessionStartedAt: null,
+      planLink: null,
     );
     _persist();
     _safeNotify();
@@ -467,8 +475,10 @@ class TimerController extends ChangeNotifier {
         invested,
         reason: FocusEndReason.abandoned,
         targetSeconds: target,
+        focusIntervals: intervalsBeforeReset,
         sessionStartedAt: sessionStart,
         groupId: groupId,
+        planLink: planBeforeReset,
       );
     }
   }
@@ -504,6 +514,41 @@ class TimerController extends ChangeNotifier {
   }
 
   /// 设置倒计时时长（分钟）。非法值返回 false，由调用方给出提示。
+
+  /// Change the target of only the active countdown or Pomodoro phase.
+  /// The clock anchor, elapsed work, and configuration for future runs do not change.
+  bool canAdjustActiveDuration(int deltaMinutes) =>
+      _adjustedActiveTarget(deltaMinutes, clock.now()) != null;
+
+  bool adjustActiveDuration(int deltaMinutes) {
+    final updated = _adjustedActiveTarget(deltaMinutes, clock.now());
+    if (updated == null) return false;
+    _state = _state.copyWith(targetSeconds: updated);
+    _persist();
+    _safeNotify();
+    return true;
+  }
+
+  int? _adjustedActiveTarget(int deltaMinutes, DateTime now) {
+    if (_disposed ||
+        (deltaMinutes != -5 &&
+            deltaMinutes != -1 &&
+            deltaMinutes != 1 &&
+            deltaMinutes != 5) ||
+        !_state.status.isActive ||
+        _state.mode == TimerMode.stopwatch ||
+        _state.completionHandled ||
+        _state.targetSeconds <= 0 ||
+        _state.isExpired(now)) {
+      return null;
+    }
+    final target = _state.targetSeconds + deltaMinutes * 60;
+    return target > _state.elapsedSeconds(now) &&
+            target <= TimerState.maxTargetSeconds
+        ? target
+        : null;
+  }
+
   bool setCountdownMinutes(int minutes) {
     if (minutes < minCountdownMinutes || minutes > maxCountdownMinutes) {
       return false;
@@ -545,14 +590,17 @@ class TimerController extends ChangeNotifier {
     _enterPhase(nextBreakPhase, status: TimerStatus.running);
   }
 
-  /// 休息结束后，由用户确认回到工作阶段（停在「未开始」，等用户点开始）
-  void startNextRound() {
+  /// 休息结束后由用户回到工作阶段；默认先准备，明确点击开始可直接运行。
+  void startNextRound({bool autoStart = false}) {
     if (_state.mode != TimerMode.pomodoro ||
         _state.status != TimerStatus.finished ||
         !_state.phase.isBreak) {
       return;
     }
-    _enterPhase(PomodoroPhase.work, status: TimerStatus.idle);
+    _enterPhase(
+      PomodoroPhase.work,
+      status: autoStart ? TimerStatus.running : TimerStatus.idle,
+    );
   }
 
   /// 重置整个番茄钟循环：轮数清零，回到工作阶段
@@ -572,6 +620,19 @@ class TimerController extends ChangeNotifier {
     _safeNotify();
   }
 
+  /// Start a new cycle; only the explicit plan continuation retains its link.
+  void restartPomodoroCycle({bool retainPlan = false}) {
+    if (_state.mode != TimerMode.pomodoro ||
+        !isPomodoroCycleDone ||
+        _state.status != TimerStatus.finished)
+      return;
+    _state = _state.copyWith(
+      completedWorkRounds: 0,
+      planLink: retainPlan || _group != null ? _state.planLink : null,
+    );
+    _enterPhase(PomodoroPhase.work, status: TimerStatus.running);
+  }
+
   void _enterPhase(PomodoroPhase phase, {required TimerStatus status}) {
     _stopTicker();
     _state = _state.copyWith(
@@ -582,6 +643,7 @@ class TimerController extends ChangeNotifier {
       startedAt: status == TimerStatus.running ? clock.now() : null,
       completionHandled: false,
       resultSeconds: null,
+      focusIntervals: const <FocusActivityInterval>[],
       // 休息阶段不产生专注记录；工作阶段从这一刻重新起算
       sessionStartedAt:
           status == TimerStatus.running && phase == PomodoroPhase.work
@@ -614,6 +676,31 @@ class TimerController extends ChangeNotifier {
     TaskItem task,
     TaskTimerConfig config, {
     bool autoStart = true,
+  }) => _startConfigured(
+    config,
+    task: task,
+    planLink: _group != null ? _state.planLink : null,
+    autoStart: autoStart,
+  );
+
+  /// Start an independent session, not a hidden copy of a selected task.
+  bool startFree(TaskTimerConfig config, {bool autoStart = true}) {
+    if (_state.status.isActive) return false;
+    _group = null;
+    return _startConfigured(config, autoStart: autoStart);
+  }
+
+  bool startForPlan(PlanFocusLink plan, TaskTimerConfig config) {
+    if (_state.status.isActive) return false;
+    _group = null;
+    return _startConfigured(config, planLink: plan);
+  }
+
+  bool _startConfigured(
+    TaskTimerConfig config, {
+    TaskItem? task,
+    PlanFocusLink? planLink,
+    bool autoStart = true,
   }) {
     if (_state.status.isActive) {
       return false;
@@ -639,8 +726,9 @@ class TimerController extends ChangeNotifier {
       completionHandled: false,
       resultSeconds: null,
       completedWorkRounds: 0,
-      taskId: task.id,
-      taskTitle: task.title,
+      taskId: task?.id,
+      taskTitle: task?.title,
+      planLink: planLink,
     );
     if (autoStart) {
       start();
@@ -684,6 +772,7 @@ class TimerController extends ChangeNotifier {
     required String id,
     required String title,
     required List<TaskItem> tasks,
+    PlanFocusLink? planLink,
   }) {
     if (_state.status.isActive || tasks.isEmpty) {
       return false;
@@ -691,7 +780,7 @@ class TimerController extends ChangeNotifier {
     final _GroupQueue run = _GroupQueue(id: id, title: title, tasks: tasks);
     _group = run;
     final TaskItem first = run.tasks.first;
-    if (!startForTask(first, first.timerConfig)) {
+    if (!_startConfigured(first.timerConfig, task: first, planLink: planLink)) {
       _group = null;
       return false;
     }
@@ -751,6 +840,25 @@ class TimerController extends ChangeNotifier {
   // 内部实现
   // ---------------------------------------------------------------------------
 
+  List<FocusActivityInterval>? _closedFocusIntervals(int settledSeconds) {
+    final prior = _state.focusIntervals;
+    if (prior == null ||
+        (_state.mode == TimerMode.pomodoro && _state.phase.isBreak)) {
+      return null;
+    }
+    final start = _state.startedAt;
+    final delta = settledSeconds - _state.accumulatedSeconds;
+    if (delta < 0) return null;
+    if (_state.status != TimerStatus.running || delta == 0) return prior;
+    if (start == null || (prior.isNotEmpty && start.isBefore(prior.last.end))) {
+      return null;
+    }
+    return List<FocusActivityInterval>.unmodifiable([
+      ...prior,
+      FocusActivityInterval(start, start.add(Duration(seconds: delta))),
+    ]);
+  }
+
   /// 到点结算：写完成状态、增轮数、发结果，全部只做一次
   void _complete(DateTime now, {bool notify = true}) {
     if (_state.completionHandled) {
@@ -761,9 +869,6 @@ class TimerController extends ChangeNotifier {
     final int result = _state.mode == TimerMode.stopwatch
         ? _state.elapsedSeconds(now)
         : _state.targetSeconds;
-
-    // 先回调再改状态：回调里拼文案要读「完成前」的轮数（_alarmBigText 会 +1）
-    onCompleted?.call();
 
     _state = _state.copyWith(
       status: TimerStatus.finished,
@@ -776,6 +881,7 @@ class TimerController extends ChangeNotifier {
           ? _state.completedWorkRounds + 1
           : _state.completedWorkRounds,
       resultSeconds: result,
+      focusIntervals: _closedFocusIntervals(result),
     );
     _stopTicker();
     _persist();
@@ -787,6 +893,7 @@ class TimerController extends ChangeNotifier {
         result,
         reason: FocusEndReason.targetReached,
         sessionStartedAt: _state.sessionStartedAt,
+        focusIntervals: _state.focusIntervals,
       );
     }
     // 计时集：这一项跑完了，接上下一项
@@ -803,6 +910,8 @@ class TimerController extends ChangeNotifier {
     int? targetSeconds,
     DateTime? sessionStartedAt,
     String? groupId,
+    PlanFocusLink? planLink,
+    List<FocusActivityInterval>? focusIntervals,
   }) {
     if (seconds <= 0 || seconds < minSessionSeconds) {
       return;
@@ -818,10 +927,12 @@ class TimerController extends ChangeNotifier {
       completedRounds: _state.completedWorkRounds,
       taskId: _state.taskId,
       taskTitle: _state.taskTitle,
+      planLink: planLink ?? _state.planLink,
       startedAt: started,
       targetSeconds: targetSeconds ?? _state.targetSeconds,
       reason: reason,
       groupId: groupId ?? _group?.id,
+      focusIntervals: focusIntervals,
     );
     final void Function(TimerSessionResult)? callback = onSessionFinished;
     if (callback == null) {
@@ -909,13 +1020,64 @@ class TimerController extends ChangeNotifier {
   }
 
   /// 串行落盘：多次操作按顺序写入，不会因为并发覆盖成旧状态
+
+  static const _sessionConfigKey = 'activeTimerConfig';
+  static const _presetCountdownKey = 'presetCountdownMinutes';
+  static const _presetRoundsKey = 'presetFocusRounds';
+
+  Map<String, Object?> _timerSnapshot(TimerState state) => {
+    ...state.toJson(),
+    groupRunKey: _group?.toJson(),
+    _sessionConfigKey: _config.toJson(),
+    _presetCountdownKey: _lastCountdownMinutes,
+    _presetRoundsKey: _targetFocusRounds,
+  };
+
+  void _restoreConfiguration(Map<String, Object?> saved) {
+    final raw = saved[_sessionConfigKey];
+    // Old rows have no configuration. A saved group can still supply its
+    // current task configuration; standalone legacy behavior is unchanged.
+    final run = _group;
+    final savedGroupTask = run == null ? null : run.tasks[run.index];
+    final fallback = savedGroupTask?.id == _state.taskId
+        ? (savedGroupTask?.timerConfig ?? const TaskTimerConfig())
+        : const TaskTimerConfig();
+    _config = raw is Map && raw['mode'] is String
+        ? TaskTimerConfig.fromJson(raw)
+        : fallback;
+    final preset = saved[_presetCountdownKey];
+    _lastCountdownMinutes =
+        preset is int &&
+            preset >= minCountdownMinutes &&
+            preset <= maxCountdownMinutes
+        ? preset
+        : _legacyCountdownPreset(_state);
+    final rounds = saved[_presetRoundsKey];
+    _targetFocusRounds =
+        rounds is int &&
+            rounds >= 0 &&
+            rounds <= TaskTimerConfig.maxTargetFocusRounds
+        ? rounds
+        : 0;
+  }
+
+  static int _legacyCountdownPreset(TimerState? state) {
+    if (state != null &&
+        state.mode == TimerMode.countdown &&
+        state.targetSeconds > 0) {
+      final minutes = (state.targetSeconds / 60).round();
+      if (minutes >= minCountdownMinutes && minutes <= maxCountdownMinutes)
+        return minutes;
+    }
+    return defaultCountdownMinutes;
+  }
+
   void _persist() {
     final TimerStateStore? activeStore = store;
     if (activeStore == null) {
       return;
     }
-    final Map<String, Object?> data = _state.toJson();
-    data[groupRunKey] = _group?.toJson();
+    final Map<String, Object?> data = _timerSnapshot(_state);
     _saveChain = _saveChain.then((_) async {
       try {
         await activeStore.write(data);
@@ -935,15 +1097,15 @@ class TimerController extends ChangeNotifier {
       return null;
     }
     final DateTime now = clock.now();
-    final Map<String, Object?> snapshot = _state
-        .copyWith(
-          status: TimerStatus.paused,
-          accumulatedSeconds: _state.elapsedSeconds(now),
-          startedAt: null,
-        )
-        .toJson();
-    snapshot[groupRunKey] = _group?.toJson();
-    return snapshot;
+    final seconds = _state.elapsedSeconds(now);
+    return _timerSnapshot(
+      _state.copyWith(
+        status: TimerStatus.paused,
+        accumulatedSeconds: seconds,
+        focusIntervals: _closedFocusIntervals(seconds),
+        startedAt: null,
+      ),
+    );
   }
 
   /// 导入备份后把活动计时恢复成备份里的样子（备份里恒为暂停态）。
@@ -971,6 +1133,7 @@ class TimerController extends ChangeNotifier {
         ? restored
         : restored.copyWith(status: TimerStatus.paused, startedAt: null);
     _group = _GroupQueue.fromJson(snapshot[groupRunKey]);
+    _restoreConfiguration(snapshot);
     if (_state.status == TimerStatus.idle) {
       _group = null;
     }

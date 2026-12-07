@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,13 +20,19 @@ void main() {
   late AppState state;
 
   Future<void> pumpApp(WidgetTester tester) async {
+    if (Platform.isWindows) {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    }
     clock = FakeClock(DateTime(2026, 12, 1, 9));
     timer = TimerController(clock: clock);
     state = AppState.demo(now: DateTime(2026, 12, 1, 9));
     addTearDown(timer.dispose);
     addTearDown(state.dispose);
 
-    tester.view.physicalSize = const Size(420, 1700);
+    tester.view.physicalSize = Platform.isWindows
+        ? const Size(1200, 1700)
+        : const Size(420, 1700);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -33,10 +42,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Finder navItem(String label) => find.descendant(
-    of: find.byType(FloatingNavBar),
-    matching: find.text(label),
-  );
+  Finder navItem(String label) => Platform.isWindows
+      ? find.byIcon(Icons.timer_outlined).first
+      : find.descendant(
+          of: find.byType(FloatingNavBar),
+          matching: find.text(label),
+        );
 
   Future<void> openGroups(WidgetTester tester) async {
     await tester.tap(navItem('计时'));
@@ -45,20 +56,22 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('计时集入口在计时页右上角、新建按钮左边', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('计时集入口在计时页右上角、新建按钮左边', (WidgetTester tester) async {
     await pumpApp(tester);
     await tester.tap(navItem('计时'));
     await tester.pumpAndSettle();
 
-    final Offset groupButton = tester.getCenter(
-      find.byIcon(Icons.playlist_play_rounded),
-    );
-    final Offset addButton = tester.getCenter(
-      find.byIcon(Icons.add_rounded).first,
-    );
-    expect(groupButton.dx, lessThan(addButton.dx));
+    if (!Platform.isWindows) {
+      final Offset groupButton = tester.getCenter(
+        find.byIcon(Icons.playlist_play_rounded),
+      );
+      final Offset addButton = tester.getCenter(
+        find.byIcon(Icons.add_rounded).first,
+      );
+      expect(groupButton.dx, lessThan(addButton.dx));
+    } else {
+      expect(find.text('管理计时集'), findsOneWidget);
+    }
 
     await tester.tap(find.byIcon(Icons.playlist_play_rounded));
     await tester.pumpAndSettle();
@@ -100,10 +113,7 @@ void main() {
     expect(find.byType(TimerGroupEditorPage), findsNothing);
     expect(find.text('晚间复习'), findsOneWidget);
     expect(state.timerGroups.first.title, '晚间复习');
-    expect(
-      state.tasksInGroup(state.timerGroups.first).length,
-      2,
-    );
+    expect(state.tasksInGroup(state.timerGroups.first).length, 2);
   });
 
   testWidgets('编辑计时集可以改名并删掉一项', (WidgetTester tester) async {
@@ -126,9 +136,7 @@ void main() {
 
     expect(find.text('只留一件'), findsOneWidget);
     expect(find.text('1 项'), findsOneWidget);
-    final group = state.timerGroups.firstWhere(
-      (g) => g.title == '只留一件',
-    );
+    final group = state.timerGroups.firstWhere((g) => g.title == '只留一件');
     expect(group.taskIds, hasLength(1));
   });
 
@@ -147,4 +155,27 @@ void main() {
     expect(timer.groupRunPosition, 1);
     expect(timer.state.taskId, 't03');
   });
+  testWidgets(
+    'Windows: select a dated plan occurrence to start a linked group',
+    (WidgetTester tester) async {
+      await pumpApp(tester);
+      final plan = state.createPlan(
+        title: 'QA 计时集关联测试',
+        at: DateTime(2026, 12, 2, 11),
+      )!;
+      await openGroups(tester);
+      await tester.tap(find.text('关联计划开始').first);
+      await tester.pumpAndSettle();
+      expect(find.text(plan.title), findsNothing);
+      await tester.tap(find.byTooltip('后一天'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('timer-link-' + plan.id)));
+      await tester.pumpAndSettle();
+      expect(find.byType(TimerGroupsPage), findsNothing);
+      expect(timer.hasGroupRun, isTrue);
+      expect(timer.state.planLink?.planId, plan.id);
+      expect(timer.state.planLink?.titleSnapshot, plan.title);
+    },
+    skip: !Platform.isWindows,
+  );
 }

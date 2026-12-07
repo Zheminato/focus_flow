@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -30,9 +33,13 @@ void main() {
     WidgetTester tester, {
     List<FocusSession> sessions = const <FocusSession>[],
     DateTime? now,
-    Size size = const Size(420, 2800),
+    Size size = const Size(1200, 2800),
   }) async {
     final DateTime current = now ?? DateTime(2026, 12, 3, 9);
+    if (Platform.isWindows) {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    }
     clock = FakeClock(current);
     timer = TimerController(clock: clock);
     final AppState state = AppState.withRepositories(
@@ -55,15 +62,19 @@ void main() {
     return state;
   }
 
-  Finder navItem(String label) => find.descendant(
-        of: find.byType(FloatingNavBar),
-        matching: find.text(label),
-      );
+  Finder navItem(String label) => Platform.isWindows
+      ? find.byIcon(Icons.timer_outlined).first
+      : find.descendant(
+          of: find.byType(FloatingNavBar),
+          matching: find.text(label),
+        );
 
   Future<void> openStatistics(WidgetTester tester) async {
     await tester.tap(navItem('计时'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('专注统计'));
+    await tester.tap(
+      Platform.isWindows ? find.text('统计分析') : find.byTooltip('专注统计'),
+    );
     await tester.pumpAndSettle();
     expect(find.byType(StatisticsPage), findsOneWidget);
   }
@@ -120,9 +131,7 @@ void main() {
     expect(find.text('1 小时'), findsWidgets);
   });
 
-  testWidgets('分布图可切日/周/月，日视图点柱子能看那天的记录', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('分布图可切日/周/月，日视图点柱子能看那天的记录', (WidgetTester tester) async {
     await pumpApp(
       tester,
       sessions: <FocusSession>[
@@ -222,9 +231,7 @@ void main() {
     expect(find.text('旧记录'), findsOneWidget);
   });
 
-  testWidgets('结束状态区分：正计时已结束、提前结束、中途放弃', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('结束状态区分：正计时已结束、提前结束、中途放弃', (WidgetTester tester) async {
     await pumpApp(
       tester,
       sessions: <FocusSession>[

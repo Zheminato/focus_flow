@@ -117,15 +117,7 @@ void main() {
     await tester.tap(find.text('新建计时项'));
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find
-          .descendant(
-            of: find.byType(TaskEditorSheet),
-            matching: find.byType(TextField),
-          )
-          .first,
-      '背单词',
-    );
+    await tester.enterText(find.byType(TextField).first, '背单词');
     await tester.tap(find.text('番茄钟').last);
     await tester.pumpAndSettle();
 

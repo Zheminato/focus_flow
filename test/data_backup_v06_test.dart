@@ -4,11 +4,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-import 'package:focus_flow/app/branding/app_branding.dart';
 import 'package:focus_flow/app/state/app_state.dart';
 import 'package:focus_flow/app/state/appearance_backup.dart';
+import 'package:focus_flow/app/state/theme_controller.dart';
+import 'package:focus_flow/data/database/preview_preferences_store.dart';
 import 'package:focus_flow/data/backup/backup_format.dart';
 import 'package:focus_flow/data/backup/backup_service.dart';
+import 'package:focus_flow/data/r2/data_baseline.dart';
+import 'package:focus_flow/features/date_events/r2/date_event.dart';
+import 'package:focus_flow/features/date_events/r2/date_event_repository.dart';
+import 'package:focus_flow/features/timer/data/sqlite_timer_state_store.dart';
 import 'package:focus_flow/data/database/database_schema.dart';
 import 'package:focus_flow/data/database/focus_flow_database.dart';
 import 'package:focus_flow/data/repositories/sqlite_focus_session_repository.dart';
@@ -18,6 +23,10 @@ import 'package:focus_flow/data/repositories/sqlite_task_repository.dart';
 import 'package:focus_flow/data/repositories/sqlite_timer_group_repository.dart';
 import 'package:focus_flow/features/timer/data/timer_state_store.dart';
 import 'package:focus_flow/features/timer/domain/timer_mode.dart';
+import 'package:focus_flow/features/timer/r2/focus_activity_ledger.dart';
+import 'package:focus_flow/features/plans/r2/recurrence/recurrence_engine.dart';
+import 'package:focus_flow/shared/models/plan_focus_link.dart';
+import 'package:focus_flow/shared/models/plan_reminder.dart';
 import 'package:focus_flow/shared/models/focus_session.dart';
 import 'package:focus_flow/shared/models/inbox_note.dart';
 import 'package:focus_flow/shared/models/plan_entry.dart';
@@ -25,6 +34,12 @@ import 'package:focus_flow/shared/models/quadrant.dart';
 import 'package:focus_flow/shared/models/task_item.dart';
 import 'package:focus_flow/shared/models/task_timer_config.dart';
 import 'package:focus_flow/shared/models/timer_group.dart';
+
+class _UnavailableTimerState extends InMemoryTimerStateStore {
+  @override
+  Future<void> clear() async =>
+      throw StateError('synthetic post-commit failure');
+}
 
 /// V0.6.0 数据管理：导出 / 导入 / 删除当前数据。
 void main() {
@@ -78,7 +93,9 @@ void main() {
   }
 
   setUp(() async {
-    database = await FocusFlowDatabase.openInMemory(factory: databaseFactoryFfi);
+    database = await FocusFlowDatabase.openInMemory(
+      factory: databaseFactoryFfi,
+    );
     timerStore = InMemoryTimerStateStore();
     await attach();
   });
@@ -87,6 +104,109 @@ void main() {
     state.dispose();
     await database.close();
   });
+
+  test(
+    'preview restore rolls back business data and allowed preferences together',
+    () async {
+      final date = DateTime(2026, 12, 4, 8);
+      final preferenceStore = PreviewPreferencesStore(database);
+      final themeKey = 'flutter.${ThemeController.prefsKey}';
+      final goalKey = 'flutter.${AppState.focusGoalPrefsKey}';
+      const defaultKey = 'flutter.r2.default_scheduled_reminder_minutes';
+      await preferenceStore.setValue('Int', goalKey, 120);
+      await preferenceStore.setValue('Int', defaultKey, 15);
+      await preferenceStore.setValue('String', themeKey, 'light');
+      notes.insert(
+        InboxNote(id: 'before', content: 'audit before', createdAt: date),
+      );
+      await notes.flush();
+      var failAfterAppearance = true;
+      final replacement = BackupService(
+        database: database,
+        tasks: tasks,
+        plans: plans,
+        notes: notes,
+        groups: groups,
+        sessions: sessions,
+        timerStore: timerStore,
+        writeRestorePreferences: (transaction, values) async {
+          await AppearanceBackup.writeInPreviewRestore(transaction, values);
+          if (failAfterAppearance)
+            throw StateError('synthetic transaction failure');
+        },
+      );
+      final data = BackupDocument(
+        formatVersion: BackupCodec.formatVersion,
+        schemaVersion: kDatabaseVersion,
+        appVersion: 'test',
+        exportedAt: date,
+        tasks: const [],
+        plans: const [],
+        notes: [
+          InboxNote(id: 'after', content: 'audit after', createdAt: date),
+        ],
+        groups: const [],
+        sessions: const [],
+        preferences: const {
+          'themeMode': 'dark',
+          'focusGoalMinutes': 180,
+          'defaultScheduledReminderMinutes': null,
+          'webdav': 'must not import',
+        },
+      );
+      await expectLater(replacement.apply(data), throwsStateError);
+      expect(notes.readAll().single.id, 'before');
+      expect(await preferenceStore.getAll(), {
+        themeKey: 'light',
+        goalKey: 120,
+        defaultKey: 15,
+      });
+      failAfterAppearance = false;
+      await replacement.apply(data);
+      expect(notes.readAll().single.id, 'after');
+      expect(await preferenceStore.getAll(), {themeKey: 'dark', goalKey: 180});
+      expect(await database.db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+    },
+  );
+
+  test(
+    'post-commit failure is not reported as a rolled-back restore',
+    () async {
+      final date = DateTime(2026, 12, 4);
+      notes.insert(
+        InboxNote(id: 'original', content: 'original', createdAt: date),
+      );
+      await notes.flush();
+      final data = BackupDocument(
+        formatVersion: BackupCodec.formatVersion,
+        schemaVersion: kDatabaseVersion,
+        appVersion: 'test',
+        exportedAt: date,
+        tasks: const [],
+        plans: const [],
+        notes: [
+          InboxNote(id: 'replacement', content: 'replacement', createdAt: date),
+        ],
+        groups: const [],
+        sessions: const [],
+      );
+      final failing = BackupService(
+        database: database,
+        tasks: tasks,
+        plans: plans,
+        notes: notes,
+        groups: groups,
+        sessions: sessions,
+        timerStore: _UnavailableTimerState(),
+      );
+      await expectLater(
+        failing.apply(data),
+        throwsA(isA<BackupRestoreCommittedException>()),
+      );
+      final saved = await database.db.query('inbox_notes', columns: ['id']);
+      expect(saved.single['id'], 'replacement');
+    },
+  );
 
   FocusSession session(String id, DateTime startedAt, {int seconds = 1500}) {
     return FocusSession(
@@ -171,13 +291,13 @@ void main() {
           'handled': false,
           'result': null,
         },
-        );
+      );
       final Map<String, Object?> json = doc.toJson();
 
       expect(json['format'], 'focusflow.backup');
       expect(json['formatVersion'], 1);
       expect(json['schemaVersion'], kDatabaseVersion);
-      expect(json['appVersion'], AppBranding.fullVersion);
+      expect(json['appVersion'], '1.0.0+8');
       expect(
         DateTime.parse(json['exportedAt']! as String).year,
         DateTime.now().year,
@@ -315,10 +435,11 @@ void main() {
 
     test('成员顺序与重复项原样保留', () async {
       await state.importBackup(await foreignBackup());
-      expect(
-        state.timerGroupById('group_x')!.taskIds,
-        <String>['task_y', 'task_x', 'task_y'],
-      );
+      expect(state.timerGroupById('group_x')!.taskIds, <String>[
+        'task_y',
+        'task_x',
+        'task_y',
+      ]);
       expect(
         state.tasksInGroup(state.timerGroupById('group_x')!).length,
         3,
@@ -442,22 +563,17 @@ void main() {
     test('缺字段 / 字段不完整', () async {
       final BackupDocument doc = await state.buildBackup();
       final Map<String, Object?> json = doc.toJson();
-      final Map<String, Object?> data =
-          json['data']! as Map<String, Object?>;
+      final Map<String, Object?> data = json['data']! as Map<String, Object?>;
       data['tasks'] = <Object?>[
         <String, Object?>{'id': 'broken'}, // 少了 title 与 createdAt
       ];
-      expect(
-        await problemOf(jsonEncode(json)),
-        BackupProblem.corrupt,
-      );
+      expect(await problemOf(jsonEncode(json)), BackupProblem.corrupt);
     });
 
     test('id 重复', () async {
       final BackupDocument doc = await state.buildBackup();
       final Map<String, Object?> json = doc.toJson();
-      final Map<String, Object?> data =
-          json['data']! as Map<String, Object?>;
+      final Map<String, Object?> data = json['data']! as Map<String, Object?>;
       final Map<String, Object?> one = <String, Object?>{
         'id': 'same',
         'title': '同名',
@@ -470,8 +586,7 @@ void main() {
     test('计时集引用了不存在的计时项', () async {
       final BackupDocument doc = await state.buildBackup();
       final Map<String, Object?> json = doc.toJson();
-      final Map<String, Object?> data =
-          json['data']! as Map<String, Object?>;
+      final Map<String, Object?> data = json['data']! as Map<String, Object?>;
       data['tasks'] = <Object?>[];
       data['timerGroups'] = <Object?>[
         <String, Object?>{
@@ -595,5 +710,180 @@ void main() {
       expect(AppearanceBackup.themeModeKey, 'themeMode');
       expect(AppearanceBackup.themeCustomColorKey, 'themeCustomColor');
     });
+  });
+
+  test('R2 backup safely replaces date events and the timer, preserving old-format imports', () async {
+    await migrateR2Baseline(database.db);
+    final legacy = await service.build();
+    final events = R2DateEventRepository(database.db, syncV2: true);
+    final r2 = BackupService(
+      database: database,
+      tasks: tasks,
+      plans: plans,
+      notes: notes,
+      groups: groups,
+      sessions: sessions,
+      timerStore: SqliteTimerStateStore(database),
+      r2: true,
+    );
+    R2DateEvent event(String id, {bool archived = false}) => R2DateEvent(
+      id: id,
+      title: 'Fixture',
+      originalDay: R2CivilDate(2027, 2, 28),
+      kind: R2DateEventKind.birthday,
+      archived: archived,
+      reminderMinutesOfDay: 500,
+      reminderLeadDays: 7,
+    );
+    await events.create(event('saved', archived: true));
+    const seriesId = 'backup-recurring';
+    final root = (await state.createPlanCommitted(
+      id: seriesId,
+      title: 'Backup recurring task',
+      at: DateTime(2026, 12, 4, 9),
+      schedule: PlanSchedule.daily,
+      recurrence: RecurrenceRule(
+        frequency: RecurrenceFrequency.daily,
+        count: 8,
+      ),
+    ))!;
+    String key(int day) =>
+        PlanEntry.occurrenceId(seriesId, DateTime(2026, 12, day));
+    expect(state.completePlan(key(5)), isTrue);
+    expect(await state.skipPlanOccurrence(key(6)), isTrue);
+    final at = DateTime(2026, 12, 7, 10);
+    expect(
+      await state.saveFixedSeriesRevision(
+        expectedSeries: root,
+        effectiveFrom: DateTime(2026, 12, 7),
+        rule: RecurrenceRule(
+          frequency: RecurrenceFrequency.daily,
+          interval: 2,
+          count: 4,
+        ),
+        at: at,
+        title: 'Revised schedule',
+        note: 'exact revision metadata',
+        deadline: null,
+        deadlineHasTime: false,
+        reminderRules: [PlanReminder.scheduled(30)],
+      ),
+      isTrue,
+    );
+    final startedAt = DateTime(2026, 12, 5, 23, 59, 40);
+    final link = PlanFocusLink(
+      planId: key(5),
+      titleSnapshot: 'Historical title',
+    );
+    state.recordSession(
+      FocusSession(
+        id: 'backup-focus',
+        taskTitleSnapshot: 'Focus fixture',
+        mode: TimerMode.stopwatch,
+        startedAt: startedAt,
+        endedAt: startedAt.add(const Duration(seconds: 45)),
+        actualFocusSeconds: 30,
+        targetSeconds: 0,
+        completionReason: FocusEndReason.earlyStop,
+        planLink: link,
+        focusIntervals: [
+          FocusActivityInterval(
+            startedAt,
+            startedAt.add(const Duration(seconds: 20)),
+          ),
+          FocusActivityInterval(
+            startedAt.add(const Duration(seconds: 35)),
+            startedAt.add(const Duration(seconds: 45)),
+          ),
+        ],
+        createdAt: startedAt,
+      ),
+    );
+    final savedRevision = plans.findById(seriesId)?.seriesRevisions;
+    expect(savedRevision, isNotNull);
+    expect(plans.findById(key(6))?.skipped, isTrue);
+    final raw = BackupCodec.encode(
+      await r2.build(
+        activeTimer: {'status': 'running', 'startedAt': 42, 'elapsed': 6},
+      ),
+    );
+    expect(() => BackupCodec.decode(raw), throwsA(isA<BackupException>()));
+    final parsed = BackupCodec.decode(raw, allowR2: true);
+    expect(parsed.formatVersion, 2);
+    expect(parsed.dateEvents.single.reminderMinutesOfDay, 500);
+    expect(parsed.dateEvents.single.reminderLeadDays, 7);
+    expect(parsed.sessions.single.planLink, link);
+    expect(parsed.sessions.single.focusIntervals, hasLength(2));
+    final damaged = jsonDecode(raw) as Map;
+    (damaged['data'] as Map).remove('dateEvents');
+    expect(
+      () => BackupCodec.decode(jsonEncode(damaged), allowR2: true),
+      throwsA(isA<BackupException>()),
+    );
+
+    await events.create(event('extra'));
+    await r2.apply(legacy);
+    expect(await events.get('extra'), isNotNull);
+    final oldMeta = await database.db.query(
+      'sync_entities',
+      where: 'entity = ?',
+      whereArgs: ['dateEvents'],
+    );
+    expect(oldMeta, hasLength(2));
+    expect(
+      oldMeta.every((row) => row['deleted'] == 0 && row['rev'] == 1),
+      isTrue,
+    );
+
+    await events.delete('saved');
+    await database.db.execute("""
+      CREATE TRIGGER deny_timer_restore BEFORE INSERT ON app_kv
+      WHEN NEW.key = '${DatabaseKeys.activeTimer}'
+      BEGIN SELECT RAISE(ABORT, 'isolated fixture failure'); END
+    """);
+    await expectLater(r2.apply(parsed), throwsA(anything));
+    expect(
+      await events.get('extra'),
+      isNotNull,
+      reason: 'Removal must roll back too',
+    );
+    expect(await events.get('saved'), isNull);
+    expect(await r2.readActiveTimer(), isNull);
+    expect(plans.findById(seriesId), isNull);
+    expect(sessions.readAll(), isEmpty);
+    await database.db.execute('DROP TRIGGER deny_timer_restore');
+
+    await r2.apply(parsed);
+    expect(await events.get('extra'), isNull);
+    expect((await events.get('saved'))?.archived, isTrue);
+    expect((await events.get('saved'))?.reminderLeadDays, 7);
+    final restoredPlans = await SqlitePlanRepository.load(database);
+    expect(restoredPlans.findById(seriesId)?.seriesRevisions, savedRevision);
+    expect(restoredPlans.findById(key(5))?.status, PlanStatus.completed);
+    expect(restoredPlans.findById(key(6))?.skipped, isTrue);
+    final restoredSession = (await SqliteFocusSessionRepository.load(database))
+        .readAll()
+        .single;
+    expect(restoredSession.planLink, link);
+    expect(restoredSession.actualFocusSeconds, 30);
+    expect(restoredSession.focusIntervals, hasLength(2));
+    expect(
+      restoredSession.focusIntervals!.last.end,
+      startedAt.add(const Duration(seconds: 45)),
+    );
+    expect(await r2.readActiveTimer(), {
+      'status': 'paused',
+      'startedAt': null,
+      'elapsed': 6,
+    });
+    final meta = await database.db.query(
+      'sync_entities',
+      where: 'entity = ? AND id = ?',
+      whereArgs: ['dateEvents', 'extra'],
+    );
+    expect(meta.single['deleted'], 1);
+    await r2.clearAll();
+    expect(await events.list(archived: null), isEmpty);
+    expect(await r2.readActiveTimer(), isNull);
   });
 }

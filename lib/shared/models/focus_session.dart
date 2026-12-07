@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../shared/utils/time_compat.dart';
 
 import '../../features/timer/domain/timer_mode.dart';
+import '../../features/timer/r2/focus_activity_ledger.dart';
+import 'plan_focus_link.dart';
 
 /// 一次专注为什么结束。
 ///
@@ -59,6 +62,8 @@ class FocusSession {
     required this.completionReason,
     this.taskId,
     this.groupId,
+    this.planLink,
+    this.focusIntervals,
     this.pomodoroCompletedRounds = 0,
     required this.createdAt,
   });
@@ -93,6 +98,10 @@ class FocusSession {
 
   /// 所属计时集（不是从计时集启动时为 null）
   final String? groupId;
+  final PlanFocusLink? planLink;
+
+  /// Null on older records whose pause placement was not captured.
+  final List<FocusActivityInterval>? focusIntervals;
 
   final DateTime createdAt;
 
@@ -135,6 +144,9 @@ class FocusSession {
       'completionReason': completionReason.storageValue,
       'pomodoroCompletedRounds': pomodoroCompletedRounds,
       'groupId': groupId,
+      if (planLink != null) 'r2PlanLink': planLink!.toJson(),
+      if (focusIntervals != null)
+        'focusIntervals': [for (final span in focusIntervals!) span.toJson()],
       'createdAt': createdAt.toUtc().toIso8601String(),
     };
   }
@@ -162,13 +174,25 @@ class FocusSession {
     if (seconds is! num || seconds < 0) {
       return null;
     }
+    final List<FocusActivityInterval>? intervals = FocusActivityInterval.decode(
+      json['focusIntervals'],
+      expectedSeconds: seconds.toInt(),
+    );
+    if (json['focusIntervals'] != null && intervals == null) return null;
+    if (intervals != null &&
+        intervals.isNotEmpty &&
+        (intervals.first.start.isBefore(startedAt) ||
+            intervals.last.end.isAfter(endedAt)))
+      return null;
     return FocusSession(
       id: id,
+      focusIntervals: intervals,
       taskId: json['taskId'] is String && (json['taskId']! as String).isNotEmpty
           ? json['taskId']! as String
           : null,
       taskTitleSnapshot: title,
-      mode: TimerMode.fromStorage(json['mode'] as String?) ?? TimerMode.stopwatch,
+      mode:
+          TimerMode.fromStorage(json['mode'] as String?) ?? TimerMode.stopwatch,
       startedAt: startedAt,
       endedAt: endedAt,
       actualFocusSeconds: seconds.toInt(),
@@ -186,6 +210,7 @@ class FocusSession {
           ? json['groupId']! as String
           : null,
       createdAt: createdAt,
+      planLink: PlanFocusLink.fromJson(json['r2PlanLink']),
     );
   }
 
@@ -211,8 +236,25 @@ class FocusSession {
     if (total <= 0) {
       return result;
     }
-    final DateTime start = startedAt;
-    final DateTime end = endedAt.isAfter(start) ? endedAt : start;
+    final measured = focusIntervals;
+    if (measured != null) {
+      for (final span in measured) {
+        for (
+          var day = DateUtils.dateOnly(span.start.toLocal());
+          day.isBefore(span.end);
+        ) {
+          final next = DateTime(day.year, day.month, day.day + 1);
+          _add(result, day, span.secondsInside(day, next));
+          day = next;
+        }
+      }
+      return result;
+    }
+
+    // Compatibility estimate only: legacy records do not encode where the
+    // pauses occurred. The statistics UI labels this source as estimated.
+    final DateTime start = startedAt.toLocal();
+    final DateTime end = endedAt.isAfter(start) ? endedAt.toLocal() : start;
     final int span = end.difference(start).inSeconds;
 
     // 时长极短或时间戳异常：整段算在开始那天
@@ -224,7 +266,7 @@ class FocusSession {
     DateTime cursor = start;
     while (cursor.isBefore(end)) {
       final DateTime day = DateUtils.dateOnly(cursor);
-      final DateTime dayEnd = day.add(const Duration(days: 1));
+      final DateTime dayEnd = DateTime(day.year, day.month, day.day + 1);
       final DateTime segmentEnd = end.isBefore(dayEnd) ? end : dayEnd;
       final int segmentSeconds = segmentEnd.difference(cursor).inSeconds;
       final int share = segmentEnd == end

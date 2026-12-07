@@ -4,7 +4,6 @@ import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/models/task_item.dart';
-import '../../../../shared/models/tag.dart';
 import '../../../../shared/utils/timer_summary.dart';
 
 /// 计时页的一张卡片（参考番茄 Todo 的整宽横幅样式）。
@@ -30,13 +29,9 @@ class TaskCard extends StatelessWidget {
     this.selected = false,
     this.isSample = false,
     this.onToggle,
-    this.tags = const <Tag>[],
   });
 
   final TaskItem task;
-
-  /// 这条计时项带的标签（顺序由任务自身决定）
-  final List<Tag> tags;
 
   /// 按当前配置开始计时
   final VoidCallback onStart;
@@ -141,19 +136,9 @@ class TaskCard extends StatelessWidget {
                             ],
                           ],
                         ),
-                        if (tags.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 5,
-                            runSpacing: 4,
-                            children: <Widget>[
-                              for (final Tag tag in tags)
-                                _TagPill(tag: tag),
-                            ],
-                          ),
-                        ],
                         const SizedBox(height: 5),
-                        // 计时配置：用来「认出该点哪个」的那一行
+                        // 只显示计时配置：这一行是用来「认出该点哪个」的，
+                        // 分类标签对计时没有帮助，不占位置。
                         Text(
                           info,
                           maxLines: 1,
@@ -247,37 +232,6 @@ class _StartPill extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 卡片上的标签：只有一个小色点，不写名字。
-///
-/// 计时项的标签是「给自己看的小标记」，计划标签才是拿来做筛选和日历
-/// 着色的主角。这里刻意压到只剩一个点，鼠标悬停 / 长按进编辑器才能看到
-/// 全貌——存在感弱，但信息不丢。
-class _TagPill extends StatelessWidget {
-  const _TagPill({required this.tag});
-
-  final Tag tag;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tag.name,
-      child: Container(
-        width: 7,
-        height: 7,
-        margin: const EdgeInsets.symmetric(horizontal: 1),
-        decoration: BoxDecoration(
-          color: tag.displayColor,
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.5),
-            width: 0.8,
-          ),
         ),
       ),
     );

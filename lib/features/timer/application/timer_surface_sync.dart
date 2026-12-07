@@ -51,12 +51,6 @@ class TimerSurfaceSync {
   /// 第一次真正用到通知栏时，解释一次权限用途（由界面弹窗）
   void Function()? onPermissionPrompt;
 
-  /// 系统闹钟到点：计时结束（前台时由应用内提示呈现）
-  void Function(Map<String, Object?> data)? onTimerEnded;
-
-  /// 系统闹钟到点：计划提醒（前台时由应用内提示呈现）
-  void Function(Map<String, Object?> data)? onPlanReminder;
-
   bool _started = false;
   String _lastSignature = '';
   bool _permissionChecked = false;
@@ -72,22 +66,11 @@ class TimerSurfaceSync {
     }
     _started = true;
     controller.addListener(_onTimerChanged);
-    controller.onCompleted = _onTimerCompleted;
     channel.listen(
       onAction: _handleAction,
       onPermissionResult: (bool granted) {
         notificationsEnabled = granted;
         refresh();
-      },
-      onTimerEnded: (Map<String, Object?> data) {
-        // 原生闹钟可能先于 Dart ticker 到达。先按真实时间把控制器校准到
-        // 完成态并撤掉常驻通知，再展示应用内提示，避免通知里的倒数继续跑。
-        controller.sync();
-        _push(force: true);
-        onTimerEnded?.call(data);
-      },
-      onPlanReminder: (Map<String, Object?> data) {
-        onPlanReminder?.call(data);
       },
     );
     _consumePendingAction();
@@ -101,7 +84,6 @@ class TimerSurfaceSync {
     }
     _started = false;
     controller.removeListener(_onTimerChanged);
-    controller.onCompleted = null;
   }
 
   /// 数据变了（删除计时项、改目标、导入备份……）：组件上的今日数据要跟着变
@@ -120,8 +102,8 @@ class TimerSurfaceSync {
     }
     _permissionChecked = true;
     _nativeAvailable = await channel.nativeAvailable();
-    notificationsEnabled =
-        _nativeAvailable && await channel.notificationsEnabled();
+    notificationsEnabled = _nativeAvailable &&
+        await channel.notificationsEnabled();
   }
 
   /// 重新查询权限（从系统设置回来后调用）
@@ -140,21 +122,6 @@ class TimerSurfaceSync {
   void _onTimerChanged() {
     _push();
     _maybePromptPermission();
-  }
-
-  /// 自然到点（倒计时归零 / 番茄钟阶段结束）：
-  /// 补发一条系统「完成」通知。
-  ///
-  /// 常驻计时通知由 [_push] 的 null 状态撤掉；这里只管弹完成提醒。
-  /// 原生闹钟路径（应用在后台 / 进程被杀）会在 [FocusAlarmReceiver] 里
-  /// 发同一条通知；两边用同一个通知 id，重复投递不会变成连击。
-  void _onTimerCompleted() {
-    final AppCopy copy = copyOf();
-    channel.showTimerEnd(
-      title: _alarmTitle(copy),
-      text: _alarmText(copy),
-      bigText: _alarmBigText(copy),
-    );
   }
 
   /// 第一次开始计时时，解释一次为什么要通知权限。
@@ -182,9 +149,6 @@ class TimerSurfaceSync {
       case 'openTimer':
         onOpenTimer?.call();
       case 'openPlans':
-        onOpenPlans?.call();
-      case 'openPlan':
-        // 点计划提醒进来：切到计划页
         onOpenPlans?.call();
     }
     _push(force: true);
@@ -242,74 +206,6 @@ class TimerSurfaceSync {
     _lastSignature = signature;
     channel.pushWidget(widgetState);
     channel.pushNotification(notificationState);
-    _syncSystemAlarm();
-  }
-
-  /// 维持「到点必响」的系统闹钟。
-  ///
-  /// 只在倒计时 / 番茄钟运行时存在，且只在状态变化时重排（本方法由 [_push]
-  /// 调用，而 [_push] 有签名去重）——不会每秒排一次闹钟。
-  /// 进程被杀后仍然会响，这是纯 Dart 定时器做不到的。
-  ///
-  /// 注意这里的两件事必须分开：
-  /// - [TimerSurfaceChannel.cancelTimerEnd] 只撤**闹钟**，到点后必然会走到，
-  ///   它绝不能碰通知栏里那条已经发出去的完成通知；
-  /// - [TimerSurfaceChannel.dismissTimerEndNotification] 清的是**上一轮留在
-  ///   通知栏的结果**，只在开始新一轮计时时调。
-  void _syncSystemAlarm() {
-    final TimerState state = controller.state;
-    if (state.status != TimerStatus.running || !_isCountdown) {
-      channel.cancelTimerEnd();
-      return;
-    }
-    final DateTime now = controller.clock.now();
-    final int remaining = state.targetSeconds - state.elapsedSeconds(now);
-    if (remaining <= 0) {
-      channel.cancelTimerEnd();
-      return;
-    }
-    // 新一轮开跑：把上一轮「计时结束」的残留清掉，避免和新一轮的常驻通知打架
-    channel.dismissTimerEndNotification();
-    final AppCopy copy = copyOf();
-    channel.scheduleTimerEnd(
-      at: now.add(Duration(seconds: remaining)),
-      title: _alarmTitle(copy),
-      text: _alarmText(copy),
-      bigText: _alarmBigText(copy),
-    );
-  }
-
-  String _alarmTitle(AppCopy copy) {
-    final TimerState state = controller.state;
-    final String title = (state.taskTitle ?? '').trim();
-    if (title.isNotEmpty) {
-      return title;
-    }
-    return state.mode == TimerMode.pomodoro
-        ? copy.notifPomodoroTitleFallback
-        : copy.notifCountdownTitleFallback;
-  }
-
-  String _alarmText(AppCopy copy) {
-    final TimerState state = controller.state;
-    if (state.mode == TimerMode.countdown) {
-      return copy.notifCountdownFinished;
-    }
-    return state.phase == PomodoroPhase.work
-        ? copy.notifWorkPhaseFinished
-        : copy.notifBreakFinished;
-  }
-
-  String _alarmBigText(AppCopy copy) {
-    final TimerState state = controller.state;
-    final StringBuffer buffer = StringBuffer(_alarmTitle(copy));
-    buffer.write('\n');
-    buffer.write(_alarmText(copy));
-    if (state.mode == TimerMode.pomodoro && state.phase == PomodoroPhase.work) {
-      buffer.write('\n已完成 ${state.completedWorkRounds + 1} 轮专注');
-    }
-    buffer.write('\n点击回到 FocusFlow 继续');
-    return buffer.toString();
   }
 
   bool get _hasActiveTimer => controller.status.isActive;
@@ -478,9 +374,10 @@ class TimerSurfaceSync {
     final List<PlanEntry> plans = plansOf();
     final int total = plans.length;
     final int done = plans.where((PlanEntry plan) => plan.isDone).length;
-    final List<PlanEntry> pending =
-        plans.where((PlanEntry plan) => !plan.isDone).toList()
-          ..sort((PlanEntry a, PlanEntry b) => a.at.compareTo(b.at));
+    final List<PlanEntry> pending = plans
+        .where((PlanEntry plan) => !plan.isDone)
+        .toList()
+      ..sort((PlanEntry a, PlanEntry b) => a.at.compareTo(b.at));
 
     final String count = '$done/$total';
     final int progress = total == 0 ? 0 : ((done / total) * 100).round();

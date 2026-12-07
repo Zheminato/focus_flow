@@ -1,18 +1,18 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/copy/app_copy.dart';
+import '../../../../app/r2_preview_profile.dart';
 import '../../../../app/copy/copy_provider.dart';
 import '../../../../app/state/app_scope.dart';
 import '../../../../app/state/app_state.dart';
 import '../../../../app/state/appearance_backup.dart';
+import '../../../../app/state/manual_backup.dart';
 import '../../../../app/state/theme_controller.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../data/backup/backup_format.dart';
+import '../../../../data/backup/backup_file_writer.dart';
 import '../../../../data/sync/webdav_config.dart';
 import '../../../../data/sync/webdav_sync_service.dart';
 import '../../../../shared/utils/date_labels.dart';
@@ -65,9 +65,18 @@ class _DataSyncSectionState extends State<DataSyncSection> {
   /// 只读配置与上次同步时间，不发网络请求：设置页不应该因为没网而变慢。
   Future<void> _loadSyncStatus() async {
     try {
+      final wireVersion =
+          context
+              .getInheritedWidgetOfExactType<AppScope>()
+              ?.notifier
+              ?.syncWireVersion ??
+          1;
       final WebDavConfig config = await _configStore.load();
       final DateTime? last = config.isConfigured
-          ? await WebDavSyncService.readLastSync(config)
+          ? await WebDavSyncService.readLastSync(
+              config,
+              wireVersion: wireVersion,
+            )
           : null;
       if (!mounted) {
         return;
@@ -206,19 +215,20 @@ class _DataSyncSectionState extends State<DataSyncSection> {
     final AppCopy copy = CopyScope.of(context);
     setState(() => _busy = true);
     try {
-      final Map<String, Object?> preferences = await AppearanceBackup.capture();
-      final BackupDocument document = await state.buildBackup(
+      final payload = await ManualBackup.prepare(
+        state,
         activeTimer: widget.activeTimerSnapshot(),
-        preferences: preferences,
       );
-      final String fileName = BackupCodec.fileName(document.exportedAt);
-      final String text = BackupCodec.encode(document);
-      final Uri? saved = await FilePicker.saveFile(
-        fileName: fileName,
-        bytes: Uint8List.fromList(utf8.encode(text)),
-        mimeType: 'application/json',
-        dialogTitle: copy.dataExport,
-      );
+      final fileName = payload.name;
+      final bytes = payload.bytes;
+      final Uri? saved = hasWindowsR2
+          ? await const BackupFileWriter().exportWindows(fileName, bytes)
+          : await FilePicker.saveFile(
+              fileName: fileName,
+              bytes: bytes,
+              mimeType: 'application/json',
+              dialogTitle: copy.dataExport,
+            );
       if (!mounted) {
         return;
       }
@@ -226,7 +236,14 @@ class _DataSyncSectionState extends State<DataSyncSection> {
         showAppToast(context, copy.dataExportCanceled);
         return;
       }
-      showAppToast(context, copy.dataExportSaved(fileName));
+      showAppToast(
+        context,
+        copy.dataExportSaved(
+          hasWindowsR2 && saved.pathSegments.isNotEmpty
+              ? saved.pathSegments.last
+              : fileName,
+        ),
+      );
     } catch (_) {
       if (mounted) {
         showAppToast(context, copy.errorBackupExportFailed);
@@ -253,10 +270,13 @@ class _DataSyncSectionState extends State<DataSyncSection> {
       if (picked.isEmpty || !mounted) {
         return;
       }
-      final String text = _decode(await picked.first.readAsBytes());
-      final BackupDocument document;
+      final state = AppScope.of(context);
+      final ({BackupDocument document, bool checksumVerified}) checked;
       try {
-        document = BackupCodec.decode(text);
+        checked = await ManualBackup.read(
+          picked.first.readAsByteStream(),
+          allowR2: state.r2BackupAvailable,
+        );
       } on BackupException catch (error) {
         if (mounted) {
           showAppToast(context, _messageFor(copy, error.problem));
@@ -266,7 +286,13 @@ class _DataSyncSectionState extends State<DataSyncSection> {
       if (!mounted) {
         return;
       }
-      final bool? confirmed = await _confirmImport(document);
+      final localCounts = await state.dataCounts();
+      if (!mounted) return;
+      final bool? confirmed = await _confirmImport(
+        checked.document,
+        localCounts: localCounts,
+        checksumVerified: checked.checksumVerified,
+      );
       if (!mounted) {
         return;
       }
@@ -274,7 +300,7 @@ class _DataSyncSectionState extends State<DataSyncSection> {
         showAppToast(context, copy.dataImportCanceled);
         return;
       }
-      await _apply(document);
+      await _apply(checked.document);
     } catch (_) {
       if (mounted) {
         showAppToast(context, copy.errorBackupReadFailed);
@@ -284,15 +310,6 @@ class _DataSyncSectionState extends State<DataSyncSection> {
         setState(() => _busy = false);
       }
     }
-  }
-
-  /// 文件内容转文本：按 UTF-8 严格解码（解不出就是坏文件），并去掉可能的 BOM
-  String _decode(Uint8List bytes) {
-    String text = utf8.decode(bytes);
-    if (text.startsWith('\uFEFF')) {
-      text = text.substring(1);
-    }
-    return text;
   }
 
   String _messageFor(AppCopy copy, BackupProblem problem) {
@@ -306,7 +323,11 @@ class _DataSyncSectionState extends State<DataSyncSection> {
     }
   }
 
-  Future<bool?> _confirmImport(BackupDocument document) {
+  Future<bool?> _confirmImport(
+    BackupDocument document, {
+    required Map<String, int> localCounts,
+    required bool checksumVerified,
+  }) {
     final AppCopy copy = CopyScope.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final String time = _formatTime(document.exportedAt);
@@ -315,12 +336,23 @@ class _DataSyncSectionState extends State<DataSyncSection> {
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
+          scrollable: true,
           title: Text(copy.dataImportPreviewTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(copy.dataImportPreviewTime(time)),
+              const SizedBox(height: 6),
+              Text(
+                checksumVerified ? '文件内容校验通过（SHA-256）。' : '旧备份无校验码，已通过结构校验。',
+              ),
+              Text(
+                '将替换本机 ${localCounts['plans'] ?? 0} 条计划、'
+                '${localCounts['notes'] ?? 0} 条收集箱记录，'
+                '以及本机计时项、计时集与专注历史。',
+              ),
+              if (document.hasTimer) const Text('备份中的活动计时将以暂停状态恢复。'),
               const SizedBox(height: 6),
               Text(
                 copy.dataImportPreviewCounts(
@@ -331,6 +363,12 @@ class _DataSyncSectionState extends State<DataSyncSection> {
                   sessions: document.sessions.length,
                 ),
               ),
+              if (AppScope.of(context).r2BackupAvailable)
+                Text(
+                  document.formatVersion == BackupCodec.r2FormatVersion
+                      ? '倒数日：${document.dateEvents.length} 项'
+                      : '旧版备份不包含倒数日，现有倒数日将保留。',
+                ),
               const SizedBox(height: 12),
               Text(
                 copy.dataImportWarning,
@@ -359,10 +397,13 @@ class _DataSyncSectionState extends State<DataSyncSection> {
     // 控制器先取出来：后面跨了 await，再从 context 取有失效风险
     final ThemeController theme = ThemeScope.of(context);
     final CopyController copyController = CopyScope.controllerOf(context);
+    var committed = false;
     try {
       await state.importBackup(document);
-      // 偏好紧随其后：先恢复数据、再恢复外观，中间出错也不会丢数据
-      await AppearanceBackup.apply(document.preferences);
+      committed = true;
+      // Windows isolated preview refreshes the committed preference cache.
+      await AppearanceBackup.finishRestore(document.preferences);
+      if (hasWindowsR2) await state.loadFocusGoal();
       if (!mounted) {
         return;
       }
@@ -375,9 +416,14 @@ class _DataSyncSectionState extends State<DataSyncSection> {
       // 活动计时按备份里的暂停态恢复，不自动接着跑
       widget.onTimerRestored?.call(document.timer);
       showAppToast(context, copy.dataImportDone);
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        showAppToast(context, copy.errorBackupImportFailed);
+        showAppToast(
+          context,
+          committed || error is BackupRestoreCommittedException
+              ? copy.backupCommittedRefreshFailed
+              : copy.errorBackupImportFailed,
+        );
       }
     }
   }
@@ -466,38 +512,38 @@ class _SyncRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-          child: Row(
-            children: <Widget>[
-              _IconBadge(
-                icon: Icons.cloud_sync_outlined,
-                color: configured ? scheme.primary : palette.textSecondary,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      copy.syncConfigTitle,
-                      style: textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+        child: Row(
+          children: <Widget>[
+            _IconBadge(
+              icon: Icons.cloud_sync_outlined,
+              color: configured ? scheme.primary : palette.textSecondary,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    copy.syncConfigTitle,
+                    style: textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      loading ? copy.settingsSyncNote : status,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: palette.textTertiary,
-                      ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    loading ? copy.settingsSyncNote : status,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: palette.textTertiary,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              Icon(Icons.chevron_right_rounded, color: palette.textTertiary),
-            ],
-          ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: palette.textTertiary),
+          ],
+        ),
       ),
     );
   }

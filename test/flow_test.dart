@@ -29,16 +29,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PlanEditorSheet), findsOneWidget);
 
-    // 计划页现在也有搜索框了，标题要按弹窗内部定位
-    await tester.enterText(
-      find
-          .descendant(
-            of: find.byType(PlanEditorSheet),
-            matching: find.byType(TextField),
-          )
-          .first,
-      '下午三点开会',
-    );
+    await tester.enterText(find.byType(TextField).first, '下午三点开会');
     await tester.pumpAndSettle();
 
     await tester.tap(
@@ -62,16 +53,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TaskEditorSheet), findsOneWidget);
 
-    // 计时页现在多了搜索框，不能再用「第一个 TextField」定位标题
-    await tester.enterText(
-      find
-          .descendant(
-            of: find.byType(TaskEditorSheet),
-            matching: find.byType(TextField),
-          )
-          .first,
-      '背单词',
-    );
+    await tester.enterText(find.byType(TextField).first, '背单词');
     await tester.pumpAndSettle();
 
     await tester.tap(
@@ -146,8 +128,7 @@ void main() {
 
     await tester.tap(navItem('计划'));
     await tester.pumpAndSettle();
-    // V1.1.0 起计划页会同时把它画在日历格子里和下方列表里，标题出现多处
-    expect(find.text('想学高数 45 分钟'), findsWidgets);
+    expect(find.text('想学高数 45 分钟'), findsOneWidget);
   });
 
   testWidgets('整理可以撤销：笔记回来，计划一起撤销', (WidgetTester tester) async {

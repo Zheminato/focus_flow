@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+
+import '../../app/r2_preview_profile.dart';
 
 import 'webdav_client.dart';
 import 'webdav_config.dart';
@@ -13,8 +16,12 @@ class HttpWebDavTransport implements WebDavTransport {
   String _relative(String path) {
     final String base = _client.baseUri.path;
     if (base.isEmpty || base == '/') return path;
-    final String normalized = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
-    return path.startsWith(normalized) ? path.substring(normalized.length) : path;
+    final String normalized = base.endsWith('/')
+        ? base.substring(0, base.length - 1)
+        : base;
+    return path.startsWith(normalized)
+        ? path.substring(normalized.length)
+        : path;
   }
 
   @override
@@ -60,15 +67,29 @@ class HttpWebDavTransport implements WebDavTransport {
 
 Future<WebDavTransport> createHttpWebDavTransport(
   WebDavConfig config,
-  String password,
-) async {
+  String password, {
+  bool isolated = false,
+}) async {
   final Uri? uri = Uri.tryParse(config.serverUrl.trim());
   if (uri == null || uri.host.isEmpty) {
     throw const FormatException('WebDAV 地址无效');
   }
+  final preview =
+      isolated ||
+      isAndroidR2Preview ||
+      Platform.environment['FOCUSFLOW_TEST_MODE'] == '1';
+  if (preview &&
+      (uri.host != '127.0.0.1' && uri.host != '::1' ||
+          uri.userInfo.isNotEmpty)) {
+    throw const FormatException('隔离预览的 WebDAV 只允许本机测试地址 127.0.0.1 或 ::1。');
+  }
+  final HttpClient? direct = preview
+      ? (HttpClient()..findProxy = (_) => 'DIRECT')
+      : null;
   return HttpWebDavTransport(
     WebDavClient(
       baseUri: uri,
+      httpClient: direct,
       username: config.username,
       password: password,
       deviceId: config.deviceId,

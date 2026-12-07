@@ -12,7 +12,6 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/round_back_button.dart';
-import '../../sync/presentation/widgets/sync_quick_button.dart';
 import '../domain/focus_stats.dart';
 import 'focus_history_page.dart';
 import 'widgets/focus_bar_chart.dart';
@@ -45,6 +44,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   /// 今日饼图当前选中的分块
   int _sliceIndex = 0;
+  FocusSliceDimension _sliceDimension = FocusSliceDimension.timerTask;
 
   @override
   Widget build(BuildContext context) {
@@ -77,11 +77,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
             ],
           ),
           const SizedBox(height: 12),
-          PageHeader(
-            title: copy.statsTitle,
-            subtitle: copy.statsSubtitle,
-            trailing: const SyncQuickButton(),
-          ),
+          PageHeader(title: copy.statsTitle, subtitle: copy.statsSubtitle),
+          if (stats.hasLegacyIntervalEstimates)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '含旧版专注记录：总时长保留，跨日与时段分布为估算。',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: palette.textSecondary),
+              ),
+            ),
           const SizedBox(height: 20),
           if (stats.isEmpty)
             _EmptyStats(copy: copy, palette: palette)
@@ -100,6 +105,11 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       stats: stats,
                       copy: copy,
                       selected: _sliceIndex,
+                      dimension: _sliceDimension,
+                      onDimensionChanged: (value) => setState(() {
+                        _sliceDimension = value;
+                        _sliceIndex = 0;
+                      }),
                       onSelect: (int index) =>
                           setState(() => _sliceIndex = index),
                     ),
@@ -131,7 +141,8 @@ class _StatisticsPageState extends State<StatisticsPage> {
                     stats: stats,
                     copy: copy,
                     year: year,
-                    onShift: (int delta) => setState(() => _year = year + delta),
+                    onShift: (int delta) =>
+                        setState(() => _year = year + delta),
                     onMonthTap: (DateTime value) => setState(() {
                       _month = value;
                     }),
@@ -239,9 +250,8 @@ class _StatisticsPageState extends State<StatisticsPage> {
               children: <Widget>[
                 Text(
                   copy.statsDayLabel(day.month, day.day),
-                  style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(sheetContext).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 if (sessions.isEmpty)
@@ -384,7 +394,9 @@ class _TodayCard extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 16),
                   child: _Metric(
                     label: copy.statsTodayDurationLabel,
-                    value: DateLabels.duration((stats.todaySeconds / 60).round()),
+                    value: DateLabels.duration(
+                      (stats.todaySeconds / 60).round(),
+                    ),
                     valueColor: scheme.primary,
                   ),
                 ),
@@ -403,12 +415,16 @@ class _TodayPieCard extends StatelessWidget {
     required this.stats,
     required this.copy,
     required this.selected,
+    required this.dimension,
+    required this.onDimensionChanged,
     required this.onSelect,
   });
 
   final FocusStats stats;
   final AppCopy copy;
   final int selected;
+  final FocusSliceDimension dimension;
+  final ValueChanged<FocusSliceDimension> onDimensionChanged;
   final ValueChanged<int> onSelect;
 
   @override
@@ -417,6 +433,7 @@ class _TodayPieCard extends StatelessWidget {
     final List<FocusSlice> slices = stats.slicesOn(
       stats.today,
       otherLabel: copy.statsOther,
+      dimension: dimension,
     );
     if (slices.isEmpty) {
       return const SizedBox.shrink();
@@ -448,6 +465,24 @@ class _TodayPieCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ChoiceChip(
+                label: const Text('按计时项'),
+                selected: dimension == FocusSliceDimension.timerTask,
+                onSelected: (_) =>
+                    onDimensionChanged(FocusSliceDimension.timerTask),
+              ),
+              ChoiceChip(
+                label: const Text('按计划'),
+                selected: dimension == FocusSliceDimension.plan,
+                onSelected: (_) => onDimensionChanged(FocusSliceDimension.plan),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
           FocusPieChart(
             slices: slices,
             selected: selected,
@@ -456,7 +491,9 @@ class _TodayPieCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            copy.statsTodayPieHint,
+            dimension == FocusSliceDimension.timerTask
+                ? copy.statsTodayPieHint
+                : '按计划实例归类；自由专注等没有计划关联的时间单独列出。',
             style: TextStyle(
               fontSize: 10.5,
               height: 1.4,
@@ -504,7 +541,9 @@ class _PeriodCard extends StatelessWidget {
               _SectionTitle(title: copy.statsPeriodTitle),
               const Spacer(),
               Text(
-                copy.statsPeriodTotal(DateLabels.duration((total / 60).round())),
+                copy.statsPeriodTotal(
+                  DateLabels.duration((total / 60).round()),
+                ),
                 style: TextStyle(
                   fontSize: 10.5,
                   height: 1.3,
@@ -566,11 +605,7 @@ class _DistributionCard extends StatelessWidget {
             children: <Widget>[
               _SectionTitle(title: copy.statsTrendTitle),
               const Spacer(),
-              _RangeSwitch(
-                range: range,
-                onChanged: onRangeChanged,
-                copy: copy,
-              ),
+              _RangeSwitch(range: range, onChanged: onRangeChanged, copy: copy),
             ],
           ),
           const SizedBox(height: 16),
@@ -994,11 +1029,7 @@ class _SectionTitle extends StatelessWidget {
 
 /// 一个指标：小标签 + 数值
 class _Metric extends StatelessWidget {
-  const _Metric({
-    required this.label,
-    required this.value,
-    this.valueColor,
-  });
+  const _Metric({required this.label, required this.value, this.valueColor});
 
   final String label;
   final String value;

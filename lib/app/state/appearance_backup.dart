@@ -1,4 +1,11 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
+
+import '../../data/backup/backup_format.dart';
+import '../../data/database/preview_preferences_store.dart';
+import '../../features/reminders/r2/reminder_defaults.dart';
+import 'app_state.dart';
+import '../r2_preview_profile.dart';
 
 import '../copy/copy_provider.dart';
 import 'theme_controller.dart';
@@ -19,6 +26,28 @@ class AppearanceBackup {
   static const String themePresetKey = 'themePreset';
   static const String themeCustomColorKey = 'themeCustomColor';
   static const String themeUseCustomKey = 'themeUseCustom';
+  static const String focusGoalKey = 'focusGoalMinutes';
+  static const String defaultReminderKey = 'defaultScheduledReminderMinutes';
+
+  /// Manual preview backups can carry portable business settings, unlike
+  /// appearance-only WebDAV sync. Never export a hotkey, tray state or account.
+  static Future<Map<String, Object?>> captureManualBackup({
+    int? liveFocusGoalMinutes,
+  }) async {
+    final appearance = await capture();
+    if (!hasWindowsR2) return appearance;
+    final prefs = await SharedPreferences.getInstance();
+    final goal =
+        liveFocusGoalMinutes ?? prefs.getInt(AppState.focusGoalPrefsKey);
+    return {
+      ...appearance,
+      if (goal != null &&
+          goal >= AppState.minFocusGoalMinutes &&
+          goal <= AppState.maxFocusGoalMinutes)
+        focusGoalKey: goal,
+      defaultReminderKey: await R2ReminderDefaults.read(),
+    };
+  }
 
   /// 读当前外观偏好；读不到就返回空表（备份照做，只是不带偏好）
   static Future<Map<String, Object?>> capture() async {
@@ -51,6 +80,95 @@ class AppearanceBackup {
     }
   }
 
+  /// Validate portable settings before the local overwrite prompt.
+  static void validateManualRestore(Map<String, Object?> data) {
+    if (data.containsKey(focusGoalKey)) {
+      final goal = data[focusGoalKey];
+      if (goal is! int ||
+          goal < AppState.minFocusGoalMinutes ||
+          goal > AppState.maxFocusGoalMinutes) {
+        throw const BackupException(
+          BackupProblem.corrupt,
+          'invalid focus goal',
+        );
+      }
+    }
+    if (data.containsKey(defaultReminderKey)) {
+      final value = data[defaultReminderKey];
+      if (value != null &&
+          (value is! int || !R2ReminderDefaults.valid(value))) {
+        throw const BackupException(
+          BackupProblem.corrupt,
+          'invalid default reminder',
+        );
+      }
+    }
+  }
+
+  /// Store only the explicit appearance allowlist, never WebDAV configuration.
+  static Future<void> writeInPreviewRestore(
+    Transaction transaction,
+    Map<String, Object?> data,
+  ) async {
+    for (final (key, value) in _restoreEntries(data)) {
+      await PreviewPreferencesStore.writeIn(transaction, 'flutter.$key', value);
+    }
+    if (data.containsKey(focusGoalKey)) {
+      final value = data[focusGoalKey];
+      if (value is! int ||
+          value < AppState.minFocusGoalMinutes ||
+          value > AppState.maxFocusGoalMinutes) {
+        throw const FormatException('Invalid backed-up focus goal');
+      }
+      await PreviewPreferencesStore.writeIn(
+        transaction,
+        'flutter.${AppState.focusGoalPrefsKey}',
+        value,
+      );
+    }
+    if (data.containsKey(defaultReminderKey)) {
+      final value = data[defaultReminderKey];
+      final key = 'flutter.${R2ReminderDefaults.key}';
+      if (value == null) {
+        await PreviewPreferencesStore.removeIn(transaction, key);
+      } else if (value is int && R2ReminderDefaults.valid(value)) {
+        await PreviewPreferencesStore.writeIn(transaction, key, value);
+      } else {
+        throw const FormatException('Invalid backed-up default reminder');
+      }
+    }
+  }
+
+  /// The Windows preview restores appearance in the business transaction.
+  /// Refresh the plugin cache before reloading the theme and copy controllers.
+  static Future<void> finishRestore(Map<String, Object?> data) async {
+    if (hasWindowsR2) {
+      await (await SharedPreferences.getInstance()).reload();
+    } else {
+      await apply(data);
+    }
+  }
+
+  static Iterable<(String, Object)> _restoreEntries(
+    Map<String, Object?> data,
+  ) sync* {
+    if (data[copyStyleKey] case final String value) {
+      yield (CopyController.prefsKey, value);
+    }
+    if (data[themeModeKey] case final String value) {
+      yield (ThemeController.prefsKey, value);
+    }
+    if (data[themePresetKey] case final String value) {
+      yield (ThemeController.presetKey, value);
+    }
+    if (data[themeCustomColorKey] case final int value) {
+      yield (ThemeController.customColorKey, value);
+    }
+    if (data[themeUseCustomKey] case final bool value) {
+      yield (ThemeController.useCustomKey, value);
+    }
+  }
+
   /// 把备份里的偏好写回本地。
   ///
   /// 只写备份里真实带的项：一次没有外观偏好的备份（比如手写的最小备份）
@@ -61,25 +179,14 @@ class AppearanceBackup {
     }
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final Object? style = data[copyStyleKey];
-      if (style is String) {
-        await prefs.setString(CopyController.prefsKey, style);
-      }
-      final Object? mode = data[themeModeKey];
-      if (mode is String) {
-        await prefs.setString(ThemeController.prefsKey, mode);
-      }
-      final Object? preset = data[themePresetKey];
-      if (preset is String) {
-        await prefs.setString(ThemeController.presetKey, preset);
-      }
-      final Object? color = data[themeCustomColorKey];
-      if (color is int) {
-        await prefs.setInt(ThemeController.customColorKey, color);
-      }
-      final Object? useCustom = data[themeUseCustomKey];
-      if (useCustom is bool) {
-        await prefs.setBool(ThemeController.useCustomKey, useCustom);
+      for (final (key, value) in _restoreEntries(data)) {
+        final ok = switch (value) {
+          String() => await prefs.setString(key, value),
+          int() => await prefs.setInt(key, value),
+          bool() => await prefs.setBool(key, value),
+          _ => false,
+        };
+        if (!ok) return false;
       }
       return true;
     } catch (_) {

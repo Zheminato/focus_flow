@@ -4,13 +4,12 @@ import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
+import '../../../../shared/widgets/theme_toggle_button.dart';
 import '../../../settings/presentation/widgets/settings_button.dart';
-import '../../../sync/presentation/widgets/sync_quick_button.dart';
 
-/// 首页顶部：问候语 + 今天日期 + 同步 + 设置入口。
+/// 首页顶部：问候语 + 今天日期 + 主题切换 + 设置入口。
 ///
-/// V1.1.0 起主题快捷开关挪进了设置页，这里换成「立即同步」——
-/// 主题是低频操作，同步是随时想点一下的操作，位置该换过来。
+/// V0.5.0 起统计入口挪到了「计时」页：统计属于计时，不属于首页计划。
 class GreetingHeader extends StatelessWidget {
   const GreetingHeader({super.key, this.compact = false});
 
@@ -55,9 +54,10 @@ class GreetingHeader extends StatelessWidget {
             ],
           ),
         ),
-        const SyncQuickButton(),
+        const ThemeToggleButton(),
         const SizedBox(width: 6),
-        const SettingsButton(),
+        if (Theme.of(context).platform != TargetPlatform.windows)
+          const SettingsButton(),
       ],
     );
   }

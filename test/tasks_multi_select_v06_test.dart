@@ -10,7 +10,6 @@ import 'package:focus_flow/data/repositories/in_memory_plan_repository.dart';
 import 'package:focus_flow/data/repositories/in_memory_task_repository.dart';
 import 'package:focus_flow/data/repositories/in_memory_timer_group_repository.dart';
 import 'package:focus_flow/features/tasks/presentation/widgets/task_card.dart';
-import 'package:focus_flow/features/tasks/presentation/widgets/task_editor_sheet.dart';
 import 'package:focus_flow/features/plans/presentation/widgets/plan_editor_sheet.dart';
 import 'package:focus_flow/features/tasks/presentation/widgets/timer_guide_card.dart';
 import 'package:focus_flow/features/timer/application/timer_controller.dart';
@@ -106,15 +105,7 @@ void main() {
 
       await tester.tap(find.text('新建计时项'));
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find
-            .descendant(
-              of: find.byType(TaskEditorSheet),
-              matching: find.byType(TextField),
-            )
-            .first,
-        '背单词',
-      );
+      await tester.enterText(find.byType(TextField).first, '背单词');
       await tester.tap(find.widgetWithText(FilledButton, '创建'));
       await tester.pumpAndSettle();
 

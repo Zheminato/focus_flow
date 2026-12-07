@@ -166,10 +166,13 @@ class AppPalette extends ThemeExtension<AppPalette> {
   }
 
   /// 某个象限的强调色（0~3）
-  Color quadrantColor(int index) => quadrantAccent[index.clamp(0, 3)];
+  Color quadrantColor(int index) =>
+      index == 4 ? textSecondary : quadrantAccent[index.clamp(0, 3)];
 
   /// 某个象限的卡片底色（0~3）
-  Color quadrantBackground(int index) => quadrantSurface[index.clamp(0, 3)];
+  Color quadrantBackground(int index) => index == 4
+      ? textSecondary.withValues(alpha: 0.08)
+      : quadrantSurface[index.clamp(0, 3)];
 
   /// 与当前主色协调的一组图表颜色。
   ///

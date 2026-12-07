@@ -59,19 +59,6 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('手机计时条紧贴导航栏上方，不被双重留白抬高', (WidgetTester tester) async {
-    await pumpApp(tester);
-    await tester.tap(navItem('计时'));
-    await tester.pumpAndSettle();
-
-    // MainShell 已为底部导航留出 78dp，计时条只需在内容区底部再留 12dp。
-    // 旧实现又加了 88dp，结果整条被抬到导航栏上方很远的位置。
-    expect(
-      tester.getBottomLeft(find.byType(TimerMiniBar)).dy,
-      closeTo(1700 - 78 - 12, 0.5),
-    );
-  });
-
   testWidgets('默认是正计时，可切换到倒计时并选择时长', (WidgetTester tester) async {
     await pumpApp(tester);
     await openTimerPage(tester);

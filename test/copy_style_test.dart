@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:focus_flow/app/app.dart';
-import 'package:focus_flow/app/branding/app_branding.dart';
 import 'package:focus_flow/app/copy/app_copy_style.dart';
 import 'package:focus_flow/app/copy/copy_provider.dart';
 import 'package:focus_flow/app/copy/lazy_copy.dart';
@@ -220,8 +219,7 @@ void main() {
       // 与桌面图标下显示的名字一致。
       expect(find.text('坐看云起时'), findsOneWidget);
       expect(find.text('专注不了一点'), findsNothing);
-      // 版本号跟着 pubspec 走，不在这里写死
-      expect(find.text('v${AppBranding.fullVersion}'), findsOneWidget);
+      expect(find.text('v1.0.0+8'), findsOneWidget);
       // 数据说明与代码行为一致
       expect(find.text('所有数据保存在这台设备上。'), findsOneWidget);
       expect(find.text('不需要注册账号。'), findsOneWidget);

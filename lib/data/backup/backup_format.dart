@@ -5,11 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../shared/models/focus_session.dart';
 import '../../shared/models/inbox_note.dart';
 import '../../shared/models/plan_entry.dart';
-import '../../shared/models/plan_series.dart';
 import '../../shared/models/task_item.dart';
-import '../../shared/models/tag.dart';
 import '../../shared/models/timer_group.dart';
-import '../../shared/models/timer_template.dart';
+import '../../features/date_events/r2/date_event.dart';
+import '../../features/date_events/r2/date_event_repository.dart';
 import '../database/database_schema.dart';
 
 /// 备份文件读不出来的三种原因。
@@ -39,7 +38,14 @@ class BackupException implements Exception {
   final String? detail;
 
   @override
-  String toString() => 'BackupException($problem${detail == null ? '' : ': $detail'})';
+  String toString() =>
+      'BackupException($problem${detail == null ? '' : ': $detail'})';
+}
+
+/// The database transaction succeeded, but the app's read model or another
+/// post-commit step could not be refreshed. Do not report a rollback.
+class BackupRestoreCommittedException implements Exception {
+  const BackupRestoreCommittedException();
 }
 
 /// 一份备份文件的内容。
@@ -69,12 +75,9 @@ class BackupDocument {
     required this.notes,
     required this.groups,
     required this.sessions,
-    this.tags = const <Tag>[],
-    this.templates = const <TimerTemplate>[],
-    this.series = const <PlanSeries>[],
-    this.skippedOccurrences = const <String, Set<String>>{},
     this.preferences = const <String, Object?>{},
     this.timer,
+    this.dateEvents = const [],
   });
 
   final int formatVersion;
@@ -87,19 +90,7 @@ class BackupDocument {
   final List<InboxNote> notes;
   final List<TimerGroup> groups;
   final List<FocusSession> sessions;
-
-  /// 标签定义（任务与标签的关联在 `TaskItem.tagIds` 里）
-  final List<Tag> tags;
-
-  /// 计时模板
-  final List<TimerTemplate> templates;
-
-  /// 重复计划的系列规则
-  final List<PlanSeries> series;
-
-  /// 被删掉的重复周期：seriesId → 槽位键集合。
-  /// 不导出的话，导入后这些「被用户删掉的期」会被重新生成出来。
-  final Map<String, Set<String>> skippedOccurrences;
+  final List<R2DateEvent> dateEvents;
 
   /// 外观偏好（文案风格、明暗模式、配色）
   final Map<String, Object?> preferences;
@@ -117,35 +108,19 @@ class BackupDocument {
       'appVersion': appVersion,
       'exportedAt': exportedAt.toUtc().toIso8601String(),
       'data': <String, Object?>{
-        'tasks': <Object?>[
-          for (final TaskItem task in tasks) task.toJson(),
-        ],
-        'plans': <Object?>[
-          for (final PlanEntry plan in plans) plan.toJson(),
-        ],
-        'notes': <Object?>[
-          for (final InboxNote note in notes) note.toJson(),
-        ],
+        'tasks': <Object?>[for (final TaskItem task in tasks) task.toJson()],
+        'plans': <Object?>[for (final PlanEntry plan in plans) plan.toJson()],
+        'notes': <Object?>[for (final InboxNote note in notes) note.toJson()],
         'timerGroups': <Object?>[
           for (final TimerGroup group in groups) group.toJson(),
         ],
+        if (formatVersion == BackupCodec.r2FormatVersion)
+          'dateEvents': [
+            for (final e in dateEvents) R2DateEventRepository.syncPayload(e),
+          ],
         'focusSessions': <Object?>[
           for (final FocusSession session in sessions) session.toJson(),
         ],
-        'tags': <Object?>[
-          for (final Tag tag in tags) tag.toJson(),
-        ],
-        'timerTemplates': <Object?>[
-          for (final TimerTemplate template in templates) template.toJson(),
-        ],
-        'planSeries': <Object?>[
-          for (final PlanSeries item in series) item.toJson(),
-        ],
-        'skippedOccurrences': <String, Object?>{
-          for (final MapEntry<String, Set<String>> entry
-              in skippedOccurrences.entries)
-            entry.key: (entry.value.toList()..sort()),
-        },
       },
       'preferences': preferences,
       'timer': timer,
@@ -166,6 +141,7 @@ class BackupCodec {
 
   /// 当前支持的格式版本
   static const int formatVersion = 1;
+  static const int r2FormatVersion = 2;
 
   static const String fileNamePrefix = 'FocusFlow_Backup_';
   static const String fileNameSuffix = '.focusflow.json';
@@ -183,7 +159,7 @@ class BackupCodec {
   }
 
   /// 解析并校验一份备份文本；任何问题都抛 [BackupException]。
-  static BackupDocument decode(String raw) {
+  static BackupDocument decode(String raw, {bool allowR2 = false}) {
     final Object? decoded;
     try {
       decoded = jsonDecode(raw);
@@ -201,7 +177,7 @@ class BackupCodec {
     if (version is! int || version <= 0) {
       throw const BackupException(BackupProblem.invalid, '缺少 formatVersion');
     }
-    if (version > formatVersion) {
+    if (version > (allowR2 ? r2FormatVersion : formatVersion)) {
       throw BackupException(
         BackupProblem.incompatible,
         'formatVersion=$version',
@@ -263,56 +239,6 @@ class BackupCodec {
       (FocusSession item) => item.id,
     );
 
-    // V1.1.0 新增的三块。老备份里没有这些键，按空处理——
-    // 「读不出新字段」不能变成「旧备份打不开」。
-    final List<Tag> tags = _parseOptionalList<Tag>(
-      data['tags'],
-      'tags',
-      Tag.fromJson,
-      (Tag item) => item.id,
-    );
-    final List<TimerTemplate> templates = _parseOptionalList<TimerTemplate>(
-      data['timerTemplates'],
-      'timerTemplates',
-      TimerTemplate.fromJson,
-      (TimerTemplate item) => item.id,
-    );
-    final List<PlanSeries> series = _parseOptionalList<PlanSeries>(
-      data['planSeries'],
-      'planSeries',
-      PlanSeries.fromJson,
-      (PlanSeries item) => item.id,
-    );
-    final Map<String, Set<String>> skipped = _parseSkipped(
-      data['skippedOccurrences'],
-    );
-
-    // 外键：任务的标签必须真实存在，否则导入后筛选里会出现永远空的标签
-    final Set<String> tagIds = <String>{for (final Tag tag in tags) tag.id};
-    for (final TaskItem task in tasks) {
-      for (final String id in task.tagIds) {
-        if (!tagIds.contains(id)) {
-          throw BackupException(
-            BackupProblem.corrupt,
-            '任务 ${task.id} 引用了不存在的标签 $id',
-          );
-        }
-      }
-    }
-    // 外键：重复系列的引用
-    final Set<String> seriesIds = <String>{
-      for (final PlanSeries item in series) item.id,
-    };
-    for (final PlanEntry plan in plans) {
-      final String? seriesId = plan.seriesId;
-      if (seriesId != null && !seriesIds.contains(seriesId)) {
-        throw BackupException(
-          BackupProblem.corrupt,
-          '计划 ${plan.id} 引用了不存在的重复系列 $seriesId',
-        );
-      }
-    }
-
     // 外键：计时集里的成员必须真的存在，否则导入后会有一项永远跑不到
     final Set<String> taskIds = <String>{
       for (final TaskItem task in tasks) task.id,
@@ -346,18 +272,26 @@ class BackupCodec {
       notes: notes,
       groups: groups,
       sessions: sessions,
-      tags: tags,
-      templates: templates,
-      series: series,
-      skippedOccurrences: skipped,
+      dateEvents: version == r2FormatVersion
+          ? _parseList<R2DateEvent>(
+              data['dateEvents'],
+              'dateEvents',
+              (value) => value is Map<String, Object?>
+                  ? R2DateEventRepository.parseSyncPayload(value)
+                  : null,
+              (event) => event.id,
+            )
+          : const [],
       preferences: preferences is Map
           ? preferences.map<String, Object?>(
-              (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
+              (Object? key, Object? value) =>
+                  MapEntry<String, Object?>('$key', value),
             )
           : const <String, Object?>{},
       timer: timer is Map
           ? timer.map<String, Object?>(
-              (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
+              (Object? key, Object? value) =>
+                  MapEntry<String, Object?>('$key', value),
             )
           : null,
     );
@@ -389,52 +323,5 @@ class BackupCodec {
       items.add(item);
     }
     return items;
-  }
-
-  /// 可选数组：不存在时按空处理，存在时按 [_parseList] 的规则严格校验。
-  static List<T> _parseOptionalList<T>(
-    Object? raw,
-    String field,
-    T? Function(Object?) parse,
-    String Function(T) idOf,
-  ) {
-    if (raw == null) {
-      return <T>[];
-    }
-    return _parseList<T>(raw, field, parse, idOf);
-  }
-
-  /// 解析「被跳过的重复周期」：`{ seriesId: ["2026-12-05", ...] }`
-  static Map<String, Set<String>> _parseSkipped(Object? raw) {
-    if (raw == null) {
-      return const <String, Set<String>>{};
-    }
-    if (raw is! Map) {
-      throw const BackupException(
-        BackupProblem.corrupt,
-        'skippedOccurrences 不是对象',
-      );
-    }
-    final Map<String, Set<String>> result = <String, Set<String>>{};
-    raw.forEach((Object? key, Object? value) {
-      if (key is! String || key.isEmpty || value is! List) {
-        throw const BackupException(
-          BackupProblem.corrupt,
-          'skippedOccurrences 内容不合法',
-        );
-      }
-      final Set<String> keys = <String>{};
-      for (final Object? item in value) {
-        if (item is! String || item.isEmpty) {
-          throw const BackupException(
-            BackupProblem.corrupt,
-            'skippedOccurrences 里有非字符串槽位',
-          );
-        }
-        keys.add(item);
-      }
-      result[key] = keys;
-    });
-    return result;
   }
 }

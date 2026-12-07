@@ -90,9 +90,3 @@ FocusFlow_Backup_*.json
 /docs/screenshots/*.png
 /docs/screenshots/v0*/
 /docs/screenshots/v1.0.0/
-
-# 本轮发布校验用的临时截图
-/.tmp_ac/
-
-# 内部交接/调试记录，不作为公开文档
-/docs/交接报告-*.md

@@ -18,7 +18,9 @@ import 'widgets/focus_session_tile.dart';
 /// 按天分组倒序排列，顶部可以按时间范围筛选。这里是「查得到」的地方：
 /// 统计页的图表看趋势，这一页看具体每一次练了什么、练了多久。
 class FocusHistoryPage extends StatefulWidget {
-  const FocusHistoryPage({super.key});
+  const FocusHistoryPage({super.key, this.planId});
+
+  final String? planId;
 
   @override
   State<FocusHistoryPage> createState() => _FocusHistoryPageState();
@@ -37,6 +39,16 @@ class _FocusHistoryPageState extends State<FocusHistoryPage> {
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     final List<FocusSession> sessions = _filtered(state);
+    final planId = widget.planId;
+    final allPlanSessions = planId == null
+        ? const <FocusSession>[]
+        : state.stats.sessions.where(
+            (session) => session.planLink?.planId == planId,
+          );
+    final planTotal = allPlanSessions.fold<int>(
+      0,
+      (seconds, session) => seconds + session.actualFocusSeconds,
+    );
     final Map<DateTime, List<FocusSession>> grouped =
         <DateTime, List<FocusSession>>{};
     for (final FocusSession session in sessions) {
@@ -77,6 +89,13 @@ class _FocusHistoryPageState extends State<FocusHistoryPage> {
               ),
             ],
           ),
+          if (planId != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '该计划累计：' + DateLabels.duration((planTotal / 60).round()),
+              ),
+            ),
           const SizedBox(height: 14),
           Row(
             children: <Widget>[
@@ -107,10 +126,7 @@ class _FocusHistoryPageState extends State<FocusHistoryPage> {
               child: Center(
                 child: Text(
                   copy.statsHistoryEmpty,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: palette.textTertiary,
-                  ),
+                  style: TextStyle(fontSize: 12.5, color: palette.textTertiary),
                 ),
               ),
             )
@@ -130,8 +146,7 @@ class _FocusHistoryPageState extends State<FocusHistoryPage> {
                 child: Column(
                   children: <Widget>[
                     for (int i = 0; i < entry.value.length; i++) ...<Widget>[
-                      if (i > 0)
-                        Divider(height: 1, color: palette.border),
+                      if (i > 0) Divider(height: 1, color: palette.border),
                       FocusSessionTile(
                         session: entry.value[i],
                         today: state.today,
@@ -149,17 +164,24 @@ class _FocusHistoryPageState extends State<FocusHistoryPage> {
 
   List<FocusSession> _filtered(AppState state) {
     final DateTime today = state.today;
+    final matching = widget.planId == null
+        ? state.stats.sessions
+        : state.stats.sessions
+              .where((s) => s.planLink?.planId == widget.planId)
+              .toList(growable: false);
     final DateTime from;
     switch (_filter) {
       case _Filter.all:
-        return state.stats.sessions;
+        return matching;
       case _Filter.week:
         from = today.subtract(const Duration(days: 6));
       case _Filter.month:
         from = today.subtract(const Duration(days: 29));
     }
-    return state.stats.sessions
-        .where((FocusSession s) => !DateUtils.dateOnly(s.startedAt).isBefore(from))
+    return matching
+        .where(
+          (FocusSession s) => !DateUtils.dateOnly(s.startedAt).isBefore(from),
+        )
         .toList(growable: false);
   }
 }

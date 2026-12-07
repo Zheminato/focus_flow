@@ -22,5 +22,16 @@ class WriteQueue {
   }
 
   /// 等待已有写入全部完成（测试与退出前使用）
+  /// Unlike [add], returns the write result and preserves its error for the
+  /// caller, while keeping subsequent queued writes runnable.
+  Future<T> submit<T>(Future<T> Function() task) {
+    final operation = _chain.then((_) => task());
+    _chain = operation.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace __) {},
+    );
+    return operation;
+  }
+
   Future<void> flush() => _chain;
 }
