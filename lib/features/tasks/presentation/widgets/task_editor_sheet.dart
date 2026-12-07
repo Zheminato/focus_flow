@@ -4,12 +4,14 @@ import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
 import '../../../../app/state/app_scope.dart';
 import '../../../../app/state/app_state.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../features/timer/domain/timer_mode.dart';
 import '../../../../shared/models/task_item.dart';
 import '../../../../shared/models/tag.dart';
 import '../../../../shared/models/task_timer_config.dart';
 import '../../../../shared/utils/feedback.dart';
+import '../../../../shared/widgets/motion.dart';
 import '../../../../shared/widgets/tag_chips.dart';
 import 'tag_manager_sheet.dart';
 import 'template_strip.dart';
@@ -319,9 +321,12 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
         ? AppScope.of(context).taskTags
         : const <Tag>[];
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
+    return MotionSheetIn(
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -529,6 +534,7 @@ class _TaskEditorSheetState extends State<TaskEditorSheet> {
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -601,8 +607,8 @@ class _ModeOption extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
+        duration: AppMotion.of(context, AppMotion.quick),
+        curve: AppMotion.standard,
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
         alignment: Alignment.center,
         decoration: BoxDecoration(

@@ -4,12 +4,14 @@ import '../../../app/copy/app_copy.dart';
 import '../../../app/copy/copy_provider.dart';
 import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
+import '../../../app/theme/app_motion.dart';
 import '../../../shared/models/inbox_note.dart';
 import '../../../shared/models/plan_entry.dart';
 import '../../../shared/utils/feedback.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/empty_state.dart';
+import '../../../shared/widgets/motion.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/progress.dart';
 import '../../plans/presentation/widgets/plan_editor_sheet.dart';
@@ -88,12 +90,18 @@ class InboxPage extends StatelessWidget {
     final AppCopy copy = CopyScope.of(context);
     final List<InboxNote> notes = state.notes;
 
-    Widget noteCard(InboxNote note) {
-      return InboxNoteCard(
-        note: note,
-        today: state.today,
-        onDelete: () => _deleteNote(context, state, note),
-        onPromote: () => _promoteNote(context, state, note),
+    Widget noteCard(InboxNote note, int index) {
+      // key 用笔记 id：新收进来的一条会创建新的 State 播一次入场，
+      // 已经在列表里的条目不重播、不闪。
+      return MotionEnter(
+        key: ValueKey<String>(note.id),
+        delay: AppMotion.stagger(context, index),
+        child: InboxNoteCard(
+          note: note,
+          today: state.today,
+          onDelete: () => _deleteNote(context, state, note),
+          onPromote: () => _promoteNote(context, state, note),
+        ),
       );
     }
 
@@ -132,10 +140,10 @@ class InboxPage extends StatelessWidget {
               if (!twoColumns) {
                 return Column(
                   children: <Widget>[
-                    for (final InboxNote note in notes)
+                    for (int i = 0; i < notes.length; i++)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: noteCard(note),
+                        child: noteCard(notes[i], i),
                       ),
                   ],
                 );
@@ -148,10 +156,10 @@ class InboxPage extends StatelessWidget {
               Widget column(List<InboxNote> items) => Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  for (final InboxNote note in items)
+                  for (int i = 0; i < items.length; i++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: noteCard(note),
+                      child: noteCard(items[i], i),
                     ),
                 ],
               );

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
 import '../../../../app/state/app_state.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -40,8 +41,8 @@ class TodayCompletionCard extends StatelessWidget {
               children: <Widget>[
                 TweenAnimationBuilder<double>(
                   tween: Tween<double>(begin: 0, end: progress),
-                  duration: const Duration(milliseconds: 700),
-                  curve: Curves.easeOutCubic,
+                  duration: AppMotion.of(context, AppMotion.emphasis),
+                  curve: AppMotion.standard,
                   builder: (BuildContext context, double value, Widget? child) {
                     return SizedBox(
                       width: 62,

@@ -4,10 +4,13 @@ import '../../../app/copy/app_copy.dart';
 import '../../../app/copy/copy_provider.dart';
 import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
+import '../../../app/theme/app_motion.dart';
 import '../../../app/theme/app_palette.dart';
 import '../../../app/theme/app_theme.dart';
+import '../../../shared/models/plan_entry.dart';
 import '../../../shared/models/quadrant.dart';
 import '../../../shared/utils/task_actions.dart';
+import '../../../shared/widgets/motion.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/progress.dart';
 import '../../sync/presentation/widgets/sync_quick_button.dart';
@@ -25,17 +28,34 @@ class QuadrantsPage extends StatelessWidget {
     final AppState state = AppScope.of(context);
     final AppPalette palette = AppPalette.of(context);
     final AppCopy copy = CopyScope.of(context);
-    // 四象限按全部日期展示计划，计数也用全部日期；
-    // 标签不再写「今日 N 项」，避免出现「今日 3 项」里含明天计划。
-    final int total = state.planCount;
-    final int done = state.donePlanCount;
+    // 四象限展示的是「当前要处理的事」：普通计划按 V1.1.0 的全部日期口径，
+    // 重复计划只留实际安排在本地今天的那一期。计数必须跟展示走同一份数据，
+    // 否则会出现「标着 200 项，格子里只有 5 条」。
+    final Map<Quadrant, List<PlanEntry>> grouped =
+        <Quadrant, List<PlanEntry>>{
+          for (final Quadrant quadrant in Quadrant.values)
+            quadrant: state.plansInQuadrant(quadrant),
+        };
+    final int total = grouped.values.fold<int>(
+      0,
+      (int sum, List<PlanEntry> plans) => sum + plans.length,
+    );
+    final int done = grouped.values
+        .expand((List<PlanEntry> plans) => plans)
+        .where((PlanEntry plan) => plan.isDone)
+        .length;
 
+    // 四个格子按象限顺序依次浮上来：一眼能看出这是「一组」而不是四张
+    // 各自独立的卡片。位移只有 8vp，落位后与 V1.1.0 的排布完全一致。
     Widget card(Quadrant quadrant) {
-      return QuadrantCard(
-        quadrant: quadrant,
-        plans: state.plansInQuadrant(quadrant),
-        today: state.today,
-        onToggle: (String id) => togglePlanWithFeedback(context, state, id),
+      return MotionEnter(
+        delay: AppMotion.stagger(context, quadrant.index),
+        child: QuadrantCard(
+          quadrant: quadrant,
+          plans: grouped[quadrant] ?? const <PlanEntry>[],
+          today: state.today,
+          onToggle: (String id) => togglePlanWithFeedback(context, state, id),
+        ),
       );
     }
 

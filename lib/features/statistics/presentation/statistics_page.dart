@@ -4,6 +4,7 @@ import '../../../app/copy/app_copy.dart';
 import '../../../app/copy/copy_provider.dart';
 import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
+import '../../../app/theme/app_motion.dart';
 import '../../../app/theme/app_palette.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../shared/models/focus_session.dart';
@@ -697,7 +698,7 @@ class _RangeSwitch extends StatelessWidget {
               onTap: () => onChanged(value),
               behavior: HitTestBehavior.opaque,
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
+                duration: AppMotion.of(context, AppMotion.quick),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 4,

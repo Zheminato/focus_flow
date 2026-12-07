@@ -6,6 +6,7 @@ import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/models/task_item.dart';
 import '../../../../shared/models/tag.dart';
 import '../../../../shared/utils/timer_summary.dart';
+import '../../../../shared/widgets/motion.dart';
 
 /// 计时页的一张卡片（参考番茄 Todo 的整宽横幅样式）。
 ///
@@ -68,7 +69,8 @@ class TaskCard extends StatelessWidget {
     final List<Color> gradient = palette.heroGradient;
     final String info = taskTimerSummary(copy, task.timerConfig);
 
-    return DecoratedBox(
+    return MotionPress(
+      child: DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
         boxShadow: <BoxShadow>[
@@ -177,7 +179,7 @@ class TaskCard extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

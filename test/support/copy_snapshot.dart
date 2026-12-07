@@ -111,6 +111,7 @@ Map<String, String> copySnapshot(AppCopy c) {
     'planSheetTitle': c.planSheetTitle,
     'planSheetHint': c.planSheetHint,
     'planSheetQuadrantLabel': c.planSheetQuadrantLabel,
+    'planSheetQuadrantNone': c.planSheetQuadrantNone,
     'planSheetSubmit': c.planSheetSubmit,
     'planTitleRequired': c.planTitleRequired,
     'planAddedToast': c.planAddedToast,

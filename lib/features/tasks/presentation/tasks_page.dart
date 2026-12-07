@@ -18,6 +18,7 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/page_header.dart';
+import '../../../shared/widgets/motion.dart';
 import '../../../shared/widgets/selection_bar.dart';
 import '../../sync/presentation/widgets/sync_quick_button.dart';
 import '../application/task_query.dart';
@@ -428,22 +429,25 @@ class _TasksPageState extends State<TasksPage> {
                     spacing: 14,
                     runSpacing: 12,
                     children: <Widget>[
-                      for (final TaskItem task in tasks)
+                      for (int i = 0; i < tasks.length; i++)
                         SizedBox(
                           width: width,
-                          child: TaskCard(
-                            task: task,
-                            tags: <Tag>[
-                              for (final String tagId in task.tagIds)
-                                if (state.tagById(tagId) case final Tag t) t,
-                            ],
-                            isSample: AppState.isSampleTaskId(task.id),
-                            selectionMode: selectionActive,
-                            selected: selected.contains(task.id),
-                            onStart: () => _startTask(task, copy),
-                            onEdit: () => _openTaskEditor(task: task),
-                            onLongPress: () => _enterSelection(task.id),
-                            onToggle: () => _toggleSelection(task.id),
+                          child: MotionListItem(
+                            index: i,
+                            child: TaskCard(
+                              task: tasks[i],
+                              tags: <Tag>[
+                                for (final String tagId in tasks[i].tagIds)
+                                  if (state.tagById(tagId) case final Tag t) t,
+                              ],
+                              isSample: AppState.isSampleTaskId(tasks[i].id),
+                              selectionMode: selectionActive,
+                              selected: selected.contains(tasks[i].id),
+                              onStart: () => _startTask(tasks[i], copy),
+                              onEdit: () => _openTaskEditor(task: tasks[i]),
+                              onLongPress: () => _enterSelection(tasks[i].id),
+                              onToggle: () => _toggleSelection(tasks[i].id),
+                            ),
                           ),
                         ),
                     ],

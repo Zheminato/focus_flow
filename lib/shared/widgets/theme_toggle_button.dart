@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/copy/app_copy.dart';
 import '../../app/copy/copy_provider.dart';
 import '../../app/state/app_scope.dart';
+import '../../app/theme/app_motion.dart';
 import '../../app/theme/app_palette.dart';
 
 /// 浅色 / 深色主题切换按钮（放在各页面右上角，切换后全站同步）。
@@ -31,7 +32,9 @@ class ThemeToggleButton extends StatelessWidget {
             border: Border.all(color: palette.border),
           ),
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
+            duration: AppMotion.of(context, AppMotion.base),
+            switchInCurve: AppMotion.spring,
+            switchOutCurve: AppMotion.exit,
             transitionBuilder: (Widget child, Animation<double> animation) {
               return RotationTransition(
                 turns: Tween<double>(begin: 0.75, end: 1).animate(animation),

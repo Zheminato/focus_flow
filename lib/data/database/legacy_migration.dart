@@ -119,7 +119,7 @@ class LegacyDataMigration {
               'title': plan.title,
               'at': plan.at.millisecondsSinceEpoch,
               'note': plan.note,
-              'quadrant': plan.quadrant.name,
+              'quadrant': plan.quadrant?.name ?? '',
               'is_done': plan.isDone ? 1 : 0,
               'created_at': plan.createdAt.millisecondsSinceEpoch,
             },

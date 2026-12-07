@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/models/quadrant.dart';
+
 /// 应用自定义色板。
 ///
 /// [ColorScheme] 只能表达 Material 的通用语义色，而 FocusFlow 还需要
@@ -170,6 +172,13 @@ class AppPalette extends ThemeExtension<AppPalette> {
 
   /// 某个象限的卡片底色（0~3）
   Color quadrantBackground(int index) => quadrantSurface[index.clamp(0, 3)];
+
+  /// 计划条 / 计划块的取色。
+  ///
+  /// [quadrant] 为空是该计划「没进四象限」，用一个中性色表示，
+  /// 而不是借用某个真实象限的颜色——否则用户会以为它被归了类。
+  Color planColor(Quadrant? quadrant) =>
+      quadrant == null ? textTertiary : quadrantColor(quadrant.paletteIndex);
 
   /// 与当前主色协调的一组图表颜色。
   ///

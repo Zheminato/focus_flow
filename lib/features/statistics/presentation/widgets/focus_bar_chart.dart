@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 
 /// 一根柱子。
@@ -157,8 +158,8 @@ class _Bar extends StatelessWidget {
         final Widget body = Align(
           alignment: Alignment.bottomCenter,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOut,
+            duration: AppMotion.of(context, AppMotion.emphasis),
+            curve: AppMotion.standard,
             height: barHeight,
             decoration: BoxDecoration(
               color: bar.seconds <= 0 ? emptyColor : color,

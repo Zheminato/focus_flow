@@ -242,7 +242,9 @@ class SqlitePlanRepository implements PlanRepository {
       'title': plan.title,
       'at': plan.at.millisecondsSinceEpoch,
       'note': plan.note,
-      'quadrant': plan.quadrant.name,
+      // 未归类写空串：quadrant 列是 NOT NULL，空串既满足约束，
+      // 又与任何真实象限名都不相等，读回来就是 null。
+      'quadrant': plan.quadrant?.name ?? '',
       'is_done': plan.isDone ? 1 : 0,
       'created_at': plan.createdAt.millisecondsSinceEpoch,
       'end_at': plan.endAt?.millisecondsSinceEpoch,
@@ -307,7 +309,8 @@ class SqlitePlanRepository implements PlanRepository {
     );
   }
 
-  static Quadrant _quadrantOf(Object? value) {
+  /// 空串 / 未知值一律读成「未归类」，不替用户选一个象限。
+  static Quadrant? _quadrantOf(Object? value) {
     if (value is String) {
       for (final Quadrant quadrant in Quadrant.values) {
         if (quadrant.name == value) {
@@ -315,6 +318,6 @@ class SqlitePlanRepository implements PlanRepository {
         }
       }
     }
-    return Quadrant.importantNotUrgent;
+    return null;
   }
 }

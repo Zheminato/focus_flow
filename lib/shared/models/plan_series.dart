@@ -17,7 +17,7 @@ class PlanSeries {
     required this.startAt,
     required this.rule,
     this.note = '',
-    this.quadrant = Quadrant.importantNotUrgent,
+    this.quadrant,
     this.endAt,
     this.allDay = false,
     this.archived = false,
@@ -39,7 +39,11 @@ class PlanSeries {
 
   final bool allDay;
   final String note;
-  final Quadrant quadrant;
+
+  /// 系列默认归入的象限；`null` 表示整个系列都不进四象限。
+  ///
+  /// 每一期生成时继承这个值，因此改系列归类会影响之后生成的周期。
+  final Quadrant? quadrant;
   final RecurrenceRule rule;
 
   /// 归档后停止生成未来实例，历史实例保留
@@ -123,7 +127,7 @@ class PlanSeries {
   PlanSeries copyWith({
     String? title,
     String? note,
-    Quadrant? quadrant,
+    Object? quadrant = _unset,
     DateTime? startAt,
     Object? endAt = _unset,
     bool? allDay,
@@ -138,7 +142,9 @@ class PlanSeries {
       id: id,
       title: title ?? this.title,
       note: note ?? this.note,
-      quadrant: quadrant ?? this.quadrant,
+      quadrant: identical(quadrant, _unset)
+          ? this.quadrant
+          : quadrant as Quadrant?,
       startAt: startAt ?? this.startAt,
       endAt: identical(endAt, _unset) ? this.endAt : endAt as DateTime?,
       allDay: allDay ?? this.allDay,
@@ -162,7 +168,7 @@ class PlanSeries {
       'endAt': endAt?.toUtc().toIso8601String(),
       'allDay': allDay,
       'note': note,
-      'quadrant': quadrant.name,
+      'quadrant': quadrant?.name,
       'rule': rule.toJson(),
       'archived': archived,
       'remindBefore': remindBeforeMinutes,
@@ -237,7 +243,7 @@ class PlanSeries {
     return null;
   }
 
-  static Quadrant _quadrantOf(Object? value) {
+  static Quadrant? _quadrantOf(Object? value) {
     if (value is String) {
       for (final Quadrant quadrant in Quadrant.values) {
         if (quadrant.name == value) {
@@ -245,7 +251,7 @@ class PlanSeries {
         }
       }
     }
-    return Quadrant.importantNotUrgent;
+    return null;
   }
 
   @override

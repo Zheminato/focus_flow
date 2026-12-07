@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/copy/app_copy.dart';
 import '../../app/copy/copy_provider.dart';
+import '../../app/theme/app_motion.dart';
 import '../../app/theme/app_palette.dart';
 import '../models/tag.dart';
 
@@ -293,7 +294,7 @@ class _FilterChip extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
+        duration: AppMotion.of(context, AppMotion.quick),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
           color: selected ? accent.withValues(alpha: 0.16) : palette.cardSubtle,

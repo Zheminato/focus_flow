@@ -4,6 +4,7 @@ import '../../../app/copy/app_copy.dart';
 import '../../../app/copy/copy_provider.dart';
 import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
+import '../../../app/theme/app_motion.dart';
 import '../../../app/theme/app_palette.dart';
 import '../../../shared/models/plan_entry.dart';
 import '../../../shared/models/plan_series.dart';
@@ -16,6 +17,7 @@ import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../shared/widgets/header_search.dart';
 import '../../../shared/widgets/list_toolbar.dart';
+import '../../../shared/widgets/motion.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/progress.dart';
 import '../../sync/presentation/widgets/sync_quick_button.dart';
@@ -131,7 +133,7 @@ class _PlansPageState extends State<PlansPage> {
           return tag.displayColor;
         }
       }
-      return palette.quadrantColor(plan.quadrant.paletteIndex);
+      return palette.planColor(plan.quadrant);
     };
   }
 
@@ -213,6 +215,7 @@ class _PlansPageState extends State<PlansPage> {
               rule: _ruleOf(result),
               endAt: result.endAt,
               note: result.note,
+              quadrant: result.quadrant,
               allDay: result.allDay,
               remindBeforeMinutes: result.remindBeforeMinutes,
               remindDue: result.remindDue,
@@ -223,6 +226,7 @@ class _PlansPageState extends State<PlansPage> {
               title: result.title,
               at: result.at,
               note: result.note,
+              quadrant: result.quadrant,
               endAt: result.endAt,
               allDay: result.allDay,
               remindBeforeMinutes: result.remindBeforeMinutes,
@@ -288,6 +292,8 @@ class _PlansPageState extends State<PlansPage> {
             title: result.title,
             at: result.at,
             note: result.note,
+            // 显式传象限：`null` 就是「移出四象限」，不是「不改」
+            quadrant: result.quadrant,
             allDay: result.allDay,
             endAt: result.endAt,
             clearEndAt: result.endAt == null,
@@ -330,6 +336,7 @@ class _PlansPageState extends State<PlansPage> {
       series.copyWith(
         title: result.title,
         note: result.note,
+        quadrant: result.quadrant,
         allDay: result.allDay,
         remindBeforeMinutes: result.remindBeforeMinutes,
         remindDue: result.remindDue,
@@ -625,14 +632,17 @@ class _PlansPageState extends State<PlansPage> {
         else
           Column(
             children: <Widget>[
-              for (final PlanEntry plan in plans)
+              for (int i = 0; i < plans.length; i++)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: PlanEntryCard(
-                    plan: plan,
-                    onEdit: () => _editPlan(plan),
-                    onDelete: () => _confirmDeletePlan(plan),
-                    onArchive: () => _toggleArchive(plan),
+                  child: MotionListItem(
+                    index: i,
+                    child: PlanEntryCard(
+                      plan: plans[i],
+                      onEdit: () => _editPlan(plans[i]),
+                      onDelete: () => _confirmDeletePlan(plans[i]),
+                      onArchive: () => _toggleArchive(plans[i]),
+                    ),
                   ),
                 ),
             ],
@@ -723,8 +733,8 @@ class _PlansPageState extends State<PlansPage> {
             archivedTooltip: copy.plansArchivedTitle,
           ),
           AnimatedSize(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
+            duration: AppMotion.of(context, AppMotion.base),
+            curve: AppMotion.standard,
             alignment: Alignment.topCenter,
             child: _searching
                 ? Padding(
@@ -967,7 +977,7 @@ class _UnscheduledChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppPalette palette = AppPalette.of(context);
-    final Color accent = palette.quadrantColor(plan.quadrant.paletteIndex);
+    final Color accent = palette.planColor(plan.quadrant);
 
     final Widget chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),

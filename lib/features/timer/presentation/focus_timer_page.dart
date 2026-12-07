@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/copy/app_copy.dart';
 import '../../../app/copy/copy_provider.dart';
 import '../../../app/state/app_scope.dart';
+import '../../../app/theme/app_motion.dart';
 import '../../../app/theme/app_palette.dart';
 import '../../../app/theme/app_typography.dart';
 import '../../../shared/models/task_item.dart';
 import '../../../shared/utils/date_labels.dart';
 import '../../../shared/utils/feedback.dart';
+import '../../../shared/widgets/motion.dart';
 import '../application/timer_controller.dart';
 import '../application/timer_scope.dart';
 import '../domain/pomodoro_phase.dart';
@@ -299,19 +301,21 @@ class FocusTimerPage extends StatelessWidget {
         const SizedBox(height: 10),
         SizedBox(
           height: 62,
-          child: FilledButton.icon(
-            onPressed: action,
-            style: FilledButton.styleFrom(
-              backgroundColor: palette.heroForeground,
-              foregroundColor: palette.heroGradient.last,
-              shape: const StadiumBorder(),
-              textStyle: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
+          child: MotionPress(
+            child: FilledButton.icon(
+              onPressed: action,
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.heroForeground,
+                foregroundColor: palette.heroGradient.last,
+                shape: const StadiumBorder(),
+                textStyle: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
+              icon: Icon(icon, size: 24),
+              label: Text(label),
             ),
-            icon: Icon(icon, size: 24),
-            label: Text(label),
           ),
         ),
         // 「结束本次」出现 / 消失时高度不变，时间就不会跟着上下跳
@@ -488,15 +492,17 @@ class _IconAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IconButton(
-      onPressed: onTap,
-      tooltip: tooltip,
-      icon: Icon(icon, size: iconSize),
-      style: IconButton.styleFrom(
-        foregroundColor: color,
-        minimumSize: const Size(44, 44),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.compact,
+    return MotionPress(
+      child: IconButton(
+        onPressed: onTap,
+        tooltip: tooltip,
+        icon: Icon(icon, size: iconSize),
+        style: IconButton.styleFrom(
+          foregroundColor: color,
+          minimumSize: const Size(44, 44),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+        ),
       ),
     );
   }
@@ -662,7 +668,7 @@ class _ModeLabel extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
+                duration: AppMotion.of(context, AppMotion.quick),
                 width: 4,
                 height: 4,
                 decoration: BoxDecoration(
@@ -698,7 +704,7 @@ class _StatusLine extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
+          duration: AppMotion.of(context, AppMotion.base),
           width: 7,
           height: 7,
           decoration: BoxDecoration(

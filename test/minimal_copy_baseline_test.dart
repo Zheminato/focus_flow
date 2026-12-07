@@ -107,7 +107,11 @@ const Map<String, String> _minimalBaseline = <String, String>{
     'plansAddEntry': '添加计划',
     'planSheetTitle': '添加计划',
     'planSheetHint': '要做什么？',
-    'planSheetQuadrantLabel': '放进哪个象限',
+    // V1.1.1：计划编辑器底部的四象限归类区域，标题与「不加入」选项。
+    // 「放进哪个象限」改为「四象限归类」是评审确认过的改动：
+    // 区域里现在也提供「不加入四象限」，原标题读起来像是必须选一个。
+    'planSheetQuadrantLabel': '四象限归类',
+    'planSheetQuadrantNone': '不加入四象限',
     'planSheetSubmit': '添加',
     'planTitleRequired': '请先写下要做什么',
     'planAddedToast': '已添加到计划',

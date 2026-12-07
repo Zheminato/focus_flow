@@ -6,6 +6,7 @@ import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
 import '../../../app/state/appearance_backup.dart';
 import '../../../app/state/theme_controller.dart';
+import '../../../app/theme/app_motion.dart';
 import '../../../app/theme/app_palette.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../data/backup/backup_format.dart';
@@ -19,6 +20,7 @@ import '../../../shared/utils/date_labels.dart';
 import '../../../shared/utils/feedback.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
+import '../../../shared/widgets/motion.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/round_back_button.dart';
 import '../../sync/application/sync_shortcut.dart';
@@ -577,20 +579,26 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
                   ),
                 ),
               ),
-              Container(
+              // 状态徽章：底色和文字颜色都做过渡，同步从「运行中」跳到
+              // 「成功 / 失败」时不会硬闪一下。
+              AnimatedContainer(
+                duration: AppMotion.of(context, AppMotion.quick),
+                curve: AppMotion.standard,
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(999),
                 ),
-                child: Text(
-                  label,
+                child: AnimatedDefaultTextStyle(
+                  duration: AppMotion.of(context, AppMotion.quick),
+                  curve: AppMotion.standard,
                   style: TextStyle(
                     fontSize: 10.5,
                     height: 1.4,
                     fontWeight: FontWeight.w600,
                     color: color,
                   ),
+                  child: Text(label),
                 ),
               ),
             ],
@@ -613,11 +621,16 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
           ),
           if (failed && _service.failure != null) ...<Widget>[
             const SizedBox(height: 8),
-            Text(
-              '${copy.syncFailure}：${_failureText(_service.failure!)}',
-              style: textTheme.bodySmall?.copyWith(
-                color: scheme.error,
-                height: 1.5,
+            // 失败信息是条件出现的：新出现时淡入，消失时直接收起，
+            // 不会让下面的按钮跟着上下跳（这一段高度本就随内容变化）。
+            MotionEnter(
+              lift: 4,
+              child: Text(
+                '${copy.syncFailure}：${_failureText(_service.failure!)}',
+                style: textTheme.bodySmall?.copyWith(
+                  color: scheme.error,
+                  height: 1.5,
+                ),
               ),
             ),
           ],

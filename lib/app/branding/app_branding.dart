@@ -14,13 +14,13 @@ class AppBranding {
   static const String slogan = '专注不了一点——但待办还是得记';
 
   /// 版本号，与 pubspec.yaml 的 version 保持一致
-  static const String version = '1.1.0';
+  static const String version = '1.1.1';
 
   /// Build 号，与 pubspec.yaml 版本号里 `+` 后面那段一致
-  static const String buildNumber = '9';
+  static const String buildNumber = '10';
 
-  /// 完整的版本串：1.1.0+9
-  static const String fullVersion = '1.1.0+9';
+  /// 完整的版本串：1.1.1+10
+  static const String fullVersion = '1.1.1+10';
 
   /// 应用内展示用的 Logo（透明背景，由 tool/generate_brand_assets.py 生成）
   static const String logoAsset = 'assets/branding/app_icon_mark.png';

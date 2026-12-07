@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/copy/app_copy.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
 import '../../domain/focus_stats.dart';
@@ -55,15 +56,12 @@ class FocusPieChart extends StatelessWidget {
               behavior: HitTestBehavior.opaque,
               onTapDown: (TapDownDetails details) =>
                   _handleTap(details.localPosition, index),
-              child: CustomPaint(
-                painter: _PiePainter(
-                  slices: slices,
-                  colors: colors,
-                  selected: index,
-                  track: palette.track,
-                  otherColor: palette.textTertiary.withValues(alpha: 0.45),
-                  gap: 0.018,
-                ),
+              child: TweenAnimationBuilder<double>(
+                // 首次出现时从 12 点方向顺时针「长」出来，之后只跟数据走，
+                // 点扇区、换选中项都不会重播。
+                tween: Tween<double>(begin: 0, end: 1),
+                duration: AppMotion.of(context, AppMotion.emphasis),
+                curve: AppMotion.standard,
                 child: Center(
                   child: active == null
                       ? const SizedBox.shrink()
@@ -114,6 +112,24 @@ class FocusPieChart extends StatelessWidget {
                           ),
                         ),
                 ),
+                builder: (
+                  BuildContext context,
+                  double progress,
+                  Widget? center,
+                ) {
+                  return CustomPaint(
+                    painter: _PiePainter(
+                      slices: slices,
+                      colors: colors,
+                      selected: index,
+                      track: palette.track,
+                      otherColor: palette.textTertiary.withValues(alpha: 0.45),
+                      gap: 0.018,
+                      progress: progress,
+                    ),
+                    child: Center(child: center),
+                  );
+                },
               ),
             ),
           ),
@@ -245,6 +261,7 @@ class _PiePainter extends CustomPainter {
     required this.track,
     required this.otherColor,
     required this.gap,
+    this.progress = 1,
   });
 
   final List<FocusSlice> slices;
@@ -253,6 +270,9 @@ class _PiePainter extends CustomPainter {
   final Color track;
   final Color otherColor;
   final double gap;
+
+  /// 0~1：已画出的角度占比，用于首次出现的生长动画
+  final double progress;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -277,6 +297,8 @@ class _PiePainter extends CustomPainter {
     }
 
     // 从 12 点方向顺时针画；最小角保证极小的块也能被看见、被点到
+    final double limit = progress.clamp(0.0, 1.0) * math.pi * 2;
+    double drawn = 0;
     double start = -math.pi / 2;
     for (int i = 0; i < slices.length; i++) {
       final FocusSlice slice = slices[i];
@@ -284,6 +306,10 @@ class _PiePainter extends CustomPainter {
         0.035,
         (slice.ratio / total) * math.pi * 2,
       );
+      final double available = limit - drawn;
+      if (available <= 0) {
+        break;
+      }
       final bool isSelected = i == selected;
       final Paint paint = Paint()
         ..style = PaintingStyle.stroke
@@ -291,13 +317,18 @@ class _PiePainter extends CustomPainter {
         ..strokeCap = StrokeCap.butt
         ..color = slice.isOther ? otherColor : colors[i];
       final double inset = gap / 2;
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        start + inset,
-        math.max(0, sweep - gap),
-        false,
-        paint,
-      );
+      // 生长过程中，最后一块只画到当前进度为止
+      final double arc = math.min(math.max(0, sweep - gap), available);
+      if (arc > 0) {
+        canvas.drawArc(
+          Rect.fromCircle(center: center, radius: radius),
+          start + inset,
+          arc,
+          false,
+          paint,
+        );
+      }
+      drawn += sweep;
       start += sweep;
     }
   }
@@ -307,6 +338,7 @@ class _PiePainter extends CustomPainter {
     return oldDelegate.selected != selected ||
         oldDelegate.slices != slices ||
         oldDelegate.colors != colors ||
-        oldDelegate.track != track;
+        oldDelegate.track != track ||
+        oldDelegate.progress != progress;
   }
 }

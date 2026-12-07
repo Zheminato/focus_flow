@@ -21,6 +21,7 @@ import '../../data/sync/sync_store.dart';
 import '../../features/notifications/plan_reminder_scheduler.dart';
 import '../../features/plans/application/plan_query.dart';
 import '../../features/plans/application/recurrence_service.dart';
+import '../../features/quadrants/application/quadrant_plans.dart';
 import '../../features/statistics/domain/focus_stats.dart';
 import '../../features/tasks/application/task_query.dart';
 import '../../features/timer/domain/timer_mode.dart';
@@ -913,15 +914,18 @@ class AppState extends ChangeNotifier {
   }
 
   /// 某个象限的计划（全部日期，按时间升序）
-  List<PlanEntry> plansInQuadrant(Quadrant quadrant) {
-    final List<PlanEntry> result =
-        _planRepository
-            .readAll()
-            .where((PlanEntry plan) => plan.quadrant == quadrant)
-            .toList()
-          ..sort((PlanEntry a, PlanEntry b) => a.at.compareTo(b.at));
-    return List<PlanEntry>.unmodifiable(result);
-  }
+  ///
+  /// V1.1.1 起重复计划只保留「实际安排在本地今天」的那一期：
+  /// 一个每天重复的计划会提前生成过去与未来上百条实例，全都塞进四象限
+  /// 会让一个系列霸占整个格子。过滤放在数据组装层而不是渲染层，
+  /// 页面拿到的就是该显示的集合，计数与列表自然一致。
+  ///
+  /// 普通计划（非重复）完全不受影响，仍是 V1.1.0 的「全部日期」口径。
+  List<PlanEntry> plansInQuadrant(Quadrant quadrant) => QuadrantPlans.forQuadrant(
+    _planRepository.readAll(),
+    quadrant: quadrant,
+    today: today,
+  );
 
   /// 指定日期是否有计划（日期条上用来打点）
   bool hasPlansOn(DateTime day) => _planRepository.readAll().any(
@@ -973,18 +977,21 @@ class AppState extends ChangeNotifier {
     required String title,
     required DateTime at,
     String note = '',
-    Quadrant quadrant = Quadrant.importantNotUrgent,
+    Quadrant? quadrant,
   }) {
     return createPlan(title: title, at: at, note: note, quadrant: quadrant) !=
         null;
   }
 
   /// 新增一条计划并返回它（收集箱转计划后需要拿到 id 做撤销）
+  ///
+  /// [quadrant] 为空表示「不加入四象限」——这是 V1.1.1 起的默认值：
+  /// 用户没主动选象限，计划就只待在计划列表里，不替他归类。
   PlanEntry? createPlan({
     required String title,
     required DateTime at,
     String note = '',
-    Quadrant quadrant = Quadrant.importantNotUrgent,
+    Quadrant? quadrant,
     DateTime? endAt,
     bool allDay = false,
     bool scheduled = true,
@@ -1022,7 +1029,7 @@ class AppState extends ChangeNotifier {
   PlanEntry? createUnscheduledPlan({
     required String title,
     String note = '',
-    Quadrant quadrant = Quadrant.importantNotUrgent,
+    Quadrant? quadrant,
     int remindBeforeMinutes = PlanEntry.remindOff,
     bool remindDue = false,
   }) {
@@ -1047,9 +1054,14 @@ class AppState extends ChangeNotifier {
         : minutes;
   }
 
+  /// 「这个参数没传」的哨兵。
+  ///
+  /// 只用于可空字段（目前是象限）：`null` 是一个有意义的取值（未归类），
+  /// 不能再用 `null` 表示「没传」。
+  static const Object _unset = Object();
+
   /// 去重、去空，保证存进去的标签 id 列表是干净的
-  static List<String> _cleanTagIds(List<String> ids) {
-    final List<String> clean = <String>[];
+  static List<String> _cleanTagIds(List<String> ids) {    final List<String> clean = <String>[];
     for (final String id in ids) {
       if (id.isNotEmpty && !clean.contains(id)) {
         clean.add(id);
@@ -1066,12 +1078,16 @@ class AppState extends ChangeNotifier {
   ///
   /// 重复计划的某一期被单独修改时，自动打上 exception 标记：
   /// 之后「修改整个系列」会跳过它，不会把用户手改的内容盖掉。
+  ///
+  /// [quadrant] 用哨兵区分三种意图：不传 = 不动归类；传 `null` = 移出四象限；
+  /// 传某个象限 = 归到该象限。区分不出来就会出现「改个标题，归类被悄悄重置」
+  /// 这种最难排查的问题。
   bool updatePlan(
     String id, {
     String? title,
     DateTime? at,
     String? note,
-    Quadrant? quadrant,
+    Object? quadrant = _unset,
     DateTime? endAt,
     bool clearEndAt = false,
     bool? allDay,
@@ -1094,7 +1110,9 @@ class AppState extends ChangeNotifier {
         title: trimmed,
         at: at,
         note: note?.trim(),
-        quadrant: quadrant,
+        quadrant: identical(quadrant, _unset)
+            ? plan.quadrant
+            : quadrant as Quadrant?,
         endAt: clearEndAt ? null : (endAt ?? plan.endAt),
         allDay: allDay,
         scheduled: becomesScheduled,
@@ -1230,7 +1248,7 @@ class AppState extends ChangeNotifier {
     required RecurrenceRule rule,
     DateTime? endAt,
     String note = '',
-    Quadrant quadrant = Quadrant.importantNotUrgent,
+    Quadrant? quadrant,
     bool allDay = false,
     int remindBeforeMinutes = PlanEntry.remindOff,
     bool remindDue = false,
@@ -1865,6 +1883,10 @@ class AppState extends ChangeNotifier {
   }
 
   /// 演示计划：今天两条、明天一条
+  ///
+  /// 这三条**显式**带上象限：它们是给设计预览与界面测试看的示例内容，
+  /// 目的就是让四象限一打开就有东西可看。普通用户新建的计划不会这样——
+  /// 那是 `null`（未归类），必须由用户自己选。
   static List<PlanEntry> _seedPlans(DateTime today) {
     DateTime at(DateTime day, int hour, int minute) =>
         DateTime(day.year, day.month, day.day, hour, minute);
@@ -1878,12 +1900,14 @@ class AppState extends ChangeNotifier {
         title: '晨会：对齐本周排期',
         at: at(today, 9, 30),
         note: '带上上周的进度表',
+        quadrant: Quadrant.urgentImportant,
         createdAt: created,
       ),
       PlanEntry(
         id: 'p02',
         title: '晚上跑步 3 公里',
         at: at(today, 20, 0),
+        quadrant: Quadrant.importantNotUrgent,
         createdAt: created.add(const Duration(minutes: 1)),
       ),
       PlanEntry(
@@ -1891,6 +1915,7 @@ class AppState extends ChangeNotifier {
         title: '牙科复诊',
         at: at(tomorrow, 15, 0),
         note: '记得带医保卡',
+        quadrant: Quadrant.importantNotUrgent,
         createdAt: created.add(const Duration(minutes: 2)),
       ),
     ];

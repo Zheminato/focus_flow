@@ -3,11 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
 import '../../../../app/state/app_scope.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/models/plan_entry.dart';
+import '../../../../shared/models/quadrant.dart';
 import '../../../../shared/models/recurrence_rule.dart';
 import '../../../../shared/utils/date_labels.dart';
 import '../../../../shared/widgets/app_card.dart';
+import '../../../../shared/widgets/motion.dart';
 import '../../../../shared/widgets/tag_chips.dart';
 import '../../../tasks/presentation/widgets/tag_manager_sheet.dart';
 
@@ -21,6 +24,7 @@ class PlanEditorResult {
     required this.title,
     required this.at,
     required this.note,
+    this.quadrant,
     this.allDay = false,
     this.endAt,
     this.remindBeforeMinutes = PlanEntry.remindOff,
@@ -34,6 +38,13 @@ class PlanEditorResult {
   final String title;
   final DateTime at;
   final String note;
+
+  /// 四象限归类。
+  ///
+  /// V1.1.1 起 null 是一个明确的「不加入四象限」，不再借用
+  /// [Quadrant.importantNotUrgent] 当默认值：用户没选过，就不该被
+  /// 系统自动塞进某个格子。
+  final Quadrant? quadrant;
 
   /// 全天任务：不占时间轴，周视图放顶部
   final bool allDay;
@@ -110,6 +121,8 @@ class _PlanEditorSheetState extends State<PlanEditorSheet> {
   late DateTime _at = widget.initialPlan?.at ?? _defaultTime(widget.initialDay);
   late bool _allDay = widget.initialPlan?.allDay ?? false;
   late DateTime? _endAt = widget.initialPlan?.endAt;
+  // 编辑已有计划时回显原归类；新建时默认「不加入四象限」
+  late Quadrant? _quadrant = widget.initialPlan?.quadrant;
   late int _remindBefore =
       widget.initialPlan?.remindBeforeMinutes ?? PlanEntry.remindOff;
   late bool _remindDue = widget.initialPlan?.remindDue ?? false;
@@ -522,6 +535,7 @@ class _PlanEditorSheetState extends State<PlanEditorSheet> {
         title: title,
         at: _allDay ? DateUtils.dateOnly(_at) : _at,
         note: _noteController.text.trim(),
+        quadrant: _quadrant,
         allDay: _allDay,
         endAt: _allDay
             ? null
@@ -546,9 +560,12 @@ class _PlanEditorSheetState extends State<PlanEditorSheet> {
     final AppCopy copy = CopyScope.of(context);
     final Duration? span = _span;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
+    return MotionSheetIn(
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -714,6 +731,62 @@ class _PlanEditorSheetState extends State<PlanEditorSheet> {
                   textInputAction: TextInputAction.done,
                   decoration: InputDecoration(hintText: copy.planSheetNoteHint),
                 ),
+                // 四象限归类（V1.1.1）：默认「不加入四象限」，不再默认塞进
+                // 「重要但不紧急」。名称与配色都走既有象限模型与文案层，
+                // 换文案风格或加象限都不用改这里。
+                const SizedBox(height: 14),
+                AppCard(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                  showShadow: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.grid_view_rounded,
+                            size: 16,
+                            color: palette.textSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            copy.planSheetQuadrantLabel,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          _QuadrantChoice(
+                            icon: Icons.remove_circle_outline_rounded,
+                            label: copy.planSheetQuadrantNone,
+                            color: palette.textSecondary,
+                            selected: _quadrant == null,
+                            onTap: () => setState(() => _quadrant = null),
+                          ),
+                          for (final Quadrant quadrant in Quadrant.values)
+                            _QuadrantChoice(
+                              icon: quadrant.icon,
+                              // 名称走文案层：摆烂风格下显示别名，简约风格下
+                              // 显示真实分类名，两套都不硬编码
+                              label: copy.quadrantName(quadrant),
+                              color: palette.quadrantColor(
+                                quadrant.paletteIndex,
+                              ),
+                              selected: _quadrant == quadrant,
+                              onTap: () => setState(() => _quadrant = quadrant),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 20),
                 SizedBox(
                   width: double.infinity,
@@ -745,6 +818,7 @@ class _PlanEditorSheetState extends State<PlanEditorSheet> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -861,6 +935,83 @@ class _SwitchRow extends StatelessWidget {
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 四象限归类的单个选项：胶囊形，选中时底色与描边同时提亮。
+///
+/// V1.1.1 新增。点一下立即生效（不额外弹确认），按下到变色之间
+/// 给 150ms 过渡，避免「点了没反应」的错觉。
+class _QuadrantChoice extends StatelessWidget {
+  const _QuadrantChoice({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppPalette palette = AppPalette.of(context);
+
+    // 读屏要靠 selected 才报得出「已选中」；底色与描边对读屏用户不可见。
+    // excludeSemantics 必须开：否则子节点里的 Text 会和 label 合并，
+    // 读屏把「重要且紧急」连报两遍。
+    return Semantics(
+      button: true,
+      selected: selected,
+      excludeSemantics: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: AnimatedContainer(
+          duration: AppMotion.of(context, AppMotion.quick),
+          curve: AppMotion.standard,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            // 选中 = 实底 + 深色描边；未选中 = 透明底 + 淡描边。
+            // 只靠「底色深浅」区分是不够的：灰调选项与卡片底色太接近，
+            // 真机上看不出到底选了哪个。
+            color: selected ? color.withValues(alpha: 0.16) : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: selected
+                  ? color.withValues(alpha: 0.6)
+                  : palette.border.withValues(alpha: 0.9),
+              width: selected ? 1.3 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                icon,
+                size: 13,
+                color: selected ? color : palette.textTertiary,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.2,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? color : palette.textSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

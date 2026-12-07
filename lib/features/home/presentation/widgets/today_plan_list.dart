@@ -6,6 +6,7 @@ import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/models/plan_entry.dart';
 import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/empty_state.dart';
+import '../../../../shared/widgets/motion.dart';
 import '../../../../shared/widgets/plan_tile.dart';
 
 /// 今日计划列表：一个卡片内纵向排列，用细分割线分隔。
@@ -59,10 +60,15 @@ class TodayPlanList extends StatelessWidget {
         child: Column(
           children: <Widget>[
             for (int i = 0; i < plans.length; i++) ...<Widget>[
-              PlanTile(
-                plan: plans[i],
-                today: today,
-                onToggle: () => onToggle(plans[i].id),
+              // 首屏逐条淡入：列表是一次性装配好的，错峰只发生在首次构建，
+              // 之后勾选、改标题都不会重播。
+              MotionListItem(
+                index: i,
+                child: PlanTile(
+                  plan: plans[i],
+                  today: today,
+                  onToggle: () => onToggle(plans[i].id),
+                ),
               ),
               if (i != plans.length - 1)
                 Divider(

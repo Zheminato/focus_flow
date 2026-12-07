@@ -331,7 +331,10 @@ class LazyCopy extends AppCopy {
   String get planSheetHint => '要做什么？';
 
   @override
-  String get planSheetQuadrantLabel => '放进哪个象限';
+  String get planSheetQuadrantLabel => '四象限归类';
+
+  @override
+  String get planSheetQuadrantNone => '不放进四象限';
 
   @override
   String get planSheetSubmit => '添加';

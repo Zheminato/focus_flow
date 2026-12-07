@@ -27,6 +27,7 @@ migrate_working_dir/
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
+.flutter-plugins
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
@@ -72,6 +73,13 @@ FocusFlow_Backup_*.json
 
 # 本地临时目录（构建脚本产物、自动化截图）
 .tmp/
+/.tmp_*/
+/.tmp-*/
+
+# 安装包与打包产物一律不入库
+*.apk
+*.aab
+*.ipa
 
 # 本地开发过程记录（含本机路径与调试细节），不作为项目内容入库
 .workbuddy/

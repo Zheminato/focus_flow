@@ -4,9 +4,11 @@ import '../../../app/copy/app_copy.dart';
 import '../../../app/copy/copy_provider.dart';
 import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
+import '../../../app/theme/app_motion.dart';
 import '../../../app/theme/app_palette.dart';
 import '../../../shared/models/plan_entry.dart';
 import '../../../shared/utils/date_labels.dart';
+import '../../../shared/widgets/motion.dart';
 import 'widgets/plan_month_view.dart';
 import 'widgets/plan_week_view.dart';
 
@@ -222,20 +224,30 @@ class _PlansCalendarPageState extends State<PlansCalendarPage> {
               const SizedBox(height: 2),
               Expanded(
                 child: mode == PlanCalendarMode.month
-                    ? PlanMonthView(
-                        key: const ValueKey<String>('calendar-month'),
-                        month: _month,
-                        selectedDay: _day,
-                        today: state.today,
-                        plansOnDay: widget.plansOnDay,
-                        onSelect: _selectDay,
-                        onPlanTap: widget.onPlanTap,
-                        onPlanDropped: widget.onPlanDropped,
-                        onMonthChange: _shift,
-                        colorOf: widget.colorOf,
-                        onCreateAt: widget.onCreateAt,
-                        fillHeight: true,
-                        showTitles: true,
+                    // 换月时整块淡入一次：翻页的方向由标题里的月份说明，
+                    // 网格只需要说明「内容换了」。key 按年月变化才会重播，
+                    // 选中某一天（同一个月内）不重播。
+                    ? MotionEnter(
+                        key: ValueKey<String>(
+                          'calendar-month-${_month.year}-${_month.month}',
+                        ),
+                        duration: AppMotion.quick,
+                        lift: 4,
+                        child: PlanMonthView(
+                          key: const ValueKey<String>('calendar-month'),
+                          month: _month,
+                          selectedDay: _day,
+                          today: state.today,
+                          plansOnDay: widget.plansOnDay,
+                          onSelect: _selectDay,
+                          onPlanTap: widget.onPlanTap,
+                          onPlanDropped: widget.onPlanDropped,
+                          onMonthChange: _shift,
+                          colorOf: widget.colorOf,
+                          onCreateAt: widget.onCreateAt,
+                          fillHeight: true,
+                          showTitles: true,
+                        ),
                       )
                     : PlanWeekView(
                         key: ValueKey<String>('calendar-${mode.name}'),
@@ -397,7 +409,7 @@ class _ModeSwitch extends StatelessWidget {
         onTap: () => onMode(value),
         borderRadius: BorderRadius.circular(999),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+          duration: AppMotion.of(context, AppMotion.quick),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
           decoration: BoxDecoration(
             color: active

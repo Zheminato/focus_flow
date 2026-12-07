@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/copy/app_copy.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
 import '../../domain/focus_stats.dart';
@@ -140,8 +141,8 @@ class _PeriodRow extends StatelessWidget {
                   ),
                 ),
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOut,
+                  duration: AppMotion.of(context, AppMotion.emphasis),
+                  curve: AppMotion.standard,
                   height: 8,
                   width: period.seconds <= 0
                       ? 0

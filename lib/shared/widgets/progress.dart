@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme/app_motion.dart';
 import '../../app/theme/app_palette.dart';
 
 /// 带入场动画的胶囊进度条。
@@ -28,8 +29,8 @@ class AppProgressBar extends StatelessWidget {
       borderRadius: BorderRadius.circular(height),
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(begin: 0, end: target),
-        duration: const Duration(milliseconds: 700),
-        curve: Curves.easeOutCubic,
+        duration: AppMotion.of(context, AppMotion.emphasis),
+        curve: AppMotion.standard,
         builder: (BuildContext context, double animatedValue, Widget? child) {
           return LinearProgressIndicator(
             value: animatedValue,

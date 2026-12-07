@@ -96,7 +96,7 @@ class RecurrenceService {
     required RecurrenceRule rule,
     DateTime? endAt,
     String note = '',
-    Quadrant quadrant = Quadrant.importantNotUrgent,
+    Quadrant? quadrant,
     bool allDay = false,
     int remindBeforeMinutes = PlanEntry.remindOff,
     bool remindDue = false,
@@ -141,7 +141,12 @@ class RecurrenceService {
   /// 1. 更新系列规则；
   /// 2. 删掉「未来 + 未完成 + 非单独修改」的实例，按新规则重生成；
   /// 3. 历史实例（已完成 / 已过去）一律不动，完成记录因此不会丢；
-  /// 4. 被单独改过的那几期（isException）也不动，不会被静默覆盖。
+  /// 4. 被单独改过的那几期（isException）也不动，不会被静默覆盖；
+  /// 5. 归类变化就地补到今天及之后仍留着的实例上：今天这一期往往已经
+  ///    「过去」（上午的计划，晚上改归类），不会被第 2 步删掉重生成，
+  ///    只靠重生成会出现「改了整条系列的象限，今天格子里还在老位置」。
+  ///
+  /// 已完成的历史期不改归类：那是既成事实，改了也只是让历史记录错位。
   int applySeriesEdit(PlanSeries updated, {DateTime? now}) {
     final DateTime stamp = now ?? DateTime.now();
     final PlanSeries saved = updated.copyWith(updatedAt: stamp);
@@ -157,6 +162,8 @@ class RecurrenceService {
       _plans.delete(plan.id);
     }
 
+    _syncQuadrant(saved, stamp);
+
     return ensureSeries(
       saved,
       DateUtils.dateOnly(stamp)
@@ -164,6 +171,24 @@ class RecurrenceService {
       DateUtils.dateOnly(stamp).add(const Duration(days: forwardHorizonDays)),
       now: stamp,
     );
+  }
+
+  /// 把系列当前归类补给留下来的实例（跳过已完成的与被单独改过的）。
+  int _syncQuadrant(PlanSeries series, DateTime stamp) {
+    int changed = 0;
+    for (final PlanEntry plan in _plans.bySeries(series.id)) {
+      if (plan.isException || plan.isDone) {
+        continue;
+      }
+      if (plan.quadrant == series.quadrant) {
+        continue;
+      }
+      _plans.update(
+        plan.copyWith(quadrant: series.quadrant, updatedAt: stamp),
+      );
+      changed++;
+    }
+    return changed;
   }
 
   /// 删除某一期（只删这一次）。

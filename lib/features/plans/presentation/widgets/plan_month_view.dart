@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -180,7 +181,7 @@ class PlanMonthView extends StatelessWidget {
           ) {
             final bool hovering = candidates.isNotEmpty;
             return AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
+              duration: AppMotion.of(context, AppMotion.quick),
               margin: const EdgeInsets.all(1),
               decoration: BoxDecoration(
                 color: hovering
@@ -268,7 +269,7 @@ class _DayCell extends StatelessWidget {
       return AppPalette.of(context).textTertiary.withValues(alpha: 0.5);
     }
     return colorOf?.call(plan) ??
-        AppPalette.of(context).quadrantColor(plan.quadrant.paletteIndex);
+        AppPalette.of(context).planColor(plan.quadrant);
   }
 
   @override

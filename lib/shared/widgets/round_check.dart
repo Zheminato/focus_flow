@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme/app_motion.dart';
 import '../../app/theme/app_palette.dart';
 
 /// 圆形的完成勾选框（比默认 Checkbox 更轻盈）。
@@ -21,8 +22,8 @@ class RoundCheck extends StatelessWidget {
     final Color activeColor = accent ?? Theme.of(context).colorScheme.primary;
 
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
+      duration: AppMotion.of(context, AppMotion.quick),
+      curve: AppMotion.enter,
       width: size,
       height: size,
       decoration: BoxDecoration(
@@ -34,8 +35,8 @@ class RoundCheck extends StatelessWidget {
         ),
       ),
       child: AnimatedScale(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutBack,
+        duration: AppMotion.of(context, AppMotion.quick),
+        curve: AppMotion.spring,
         scale: checked ? 1 : 0.4,
         child: Icon(
           Icons.check_rounded,

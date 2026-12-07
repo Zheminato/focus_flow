@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme/app_motion.dart';
 import '../../app/theme/app_palette.dart';
 import '../models/plan_entry.dart';
 import '../utils/date_labels.dart';
+import 'motion.dart';
 import 'round_check.dart';
 
 /// 计划行：勾选框 + 标题 + 时间 + 备注 + 象限色点。
@@ -35,12 +37,14 @@ class PlanTile extends StatelessWidget {
     final AppPalette palette = AppPalette.of(context);
     final TextTheme textTheme = Theme.of(context).textTheme;
     final Color quadrantColor =
-        palette.quadrantColor(plan.quadrant.paletteIndex);
+        palette.planColor(plan.quadrant);
     final Color titleColor =
         plan.isDone ? palette.textTertiary : palette.textPrimary;
     final double titleSize = dense ? 13 : 14;
 
-    return InkWell(
+    return MotionPressTint(
+      radius: 14,
+      child: InkWell(
       onTap: onToggle,
       borderRadius: BorderRadius.circular(14),
       child: Padding(
@@ -64,7 +68,7 @@ class PlanTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 180),
+                    duration: AppMotion.of(context, AppMotion.quick),
                     style: TextStyle(
                       fontSize: titleSize,
                       height: 1.35,
@@ -131,6 +135,6 @@ class PlanTile extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }

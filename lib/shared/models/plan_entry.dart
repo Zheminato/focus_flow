@@ -15,6 +15,9 @@ import 'quadrant.dart';
 /// - **时间段**：[endAt] 为空表示只有一个时刻，有值就是一段；
 /// - **重复**：[seriesId] + [occurrenceKey] 标明这一期属于哪个系列的哪个槽位；
 /// - **未安排**：[scheduled] 为 false 时 `at` 只是占位，日历不展示它。
+///
+/// V1.1.1 起 [quadrant] 可空：`null` 是明确的「未归类」状态，表示这条计划
+/// 不进入任何象限；新建计划默认就是未归类，只有用户主动选择象限才归类。
 @immutable
 class PlanEntry {
   const PlanEntry({
@@ -22,7 +25,7 @@ class PlanEntry {
     required this.title,
     required this.at,
     this.note = '',
-    this.quadrant = Quadrant.importantNotUrgent,
+    this.quadrant,
     this.isDone = false,
     required this.createdAt,
     this.endAt,
@@ -54,8 +57,15 @@ class PlanEntry {
   /// 备注，可为空
   final String note;
 
-  /// 所属四象限
-  final Quadrant quadrant;
+  /// 所属四象限。
+  ///
+  /// `null` 表示**未归类**：这条计划不出现在任何象限列表里。
+  /// 不要用某个真实象限当默认值——那会让「没选过」和「选了重要但不紧急」
+  /// 变成同一件事，用户也就无法表达「这条不进四象限」。
+  final Quadrant? quadrant;
+
+  /// 是否已归类到某个象限
+  bool get inQuadrant => quadrant != null;
 
   final bool isDone;
 
@@ -122,7 +132,7 @@ class PlanEntry {
     String? title,
     DateTime? at,
     String? note,
-    Quadrant? quadrant,
+    Object? quadrant = _unset,
     bool? isDone,
     Object? endAt = _unset,
     bool? allDay,
@@ -142,7 +152,9 @@ class PlanEntry {
       title: title ?? this.title,
       at: at ?? this.at,
       note: note ?? this.note,
-      quadrant: quadrant ?? this.quadrant,
+      quadrant: identical(quadrant, _unset)
+          ? this.quadrant
+          : quadrant as Quadrant?,
       isDone: isDone ?? this.isDone,
       createdAt: createdAt,
       endAt: identical(endAt, _unset) ? this.endAt : endAt as DateTime?,
@@ -173,7 +185,7 @@ class PlanEntry {
       'title': title,
       'at': at.toUtc().toIso8601String(),
       'note': note,
-      'quadrant': quadrant.name,
+      'quadrant': quadrant?.name,
       'isDone': isDone,
       'createdAt': createdAt.toUtc().toIso8601String(),
       'endAt': endAt?.toUtc().toIso8601String(),
@@ -260,7 +272,11 @@ class PlanEntry {
     return remindOff;
   }
 
-  static Quadrant _quadrantOf(Object? value) {
+  /// 兼容 V1.0.0 与更早的备份：没有 `quadrant` 键时读成「未归类」。
+  ///
+  /// 老备份里这一条本来也没有「进不进象限」的语义，按未归类处理最安全：
+  /// 归到某个具体象限反而是替用户做了一个他没做过的决定。
+  static Quadrant? _quadrantOf(Object? value) {
     if (value is String) {
       for (final Quadrant quadrant in Quadrant.values) {
         if (quadrant.name == value) {
@@ -268,7 +284,7 @@ class PlanEntry {
         }
       }
     }
-    return Quadrant.importantNotUrgent;
+    return null;
   }
 
   @override

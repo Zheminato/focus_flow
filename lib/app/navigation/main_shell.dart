@@ -7,6 +7,7 @@ import '../../features/quadrants/presentation/quadrants_page.dart';
 import '../../features/tasks/presentation/tasks_page.dart';
 import '../../features/settings/presentation/settings_page.dart';
 import '../copy/copy_provider.dart';
+import '../theme/app_motion.dart';
 import '../theme/app_palette.dart';
 import 'app_destination.dart';
 import 'floating_nav_bar.dart';
@@ -390,12 +391,16 @@ class MainShellScope extends InheritedWidget {
 }
 
 /// 保留所有子页面状态的分页容器，并在切换时做一次淡入。
+///
+/// V1.1.1：淡入的同时给 1.2% 的纵向位移（约 10vp），让「换页」有方向感。
+/// 位移用 [SlideTransition] 实现，不参与布局，IndexedStack 的尺寸、
+/// 各页面滚动位置都与之前完全一致。
 class FadeIndexedStack extends StatefulWidget {
   const FadeIndexedStack({
     super.key,
     required this.index,
     required this.children,
-    this.duration = const Duration(milliseconds: 220),
+    this.duration = AppMotion.base,
   });
 
   final int index;
@@ -416,13 +421,24 @@ class _FadeIndexedStackState extends State<FadeIndexedStack>
 
   late final Animation<double> _opacity = CurvedAnimation(
     parent: _controller,
-    curve: Curves.easeOut,
+    curve: AppMotion.enter,
+  );
+
+  late final Animation<Offset> _offset = Tween<Offset>(
+    begin: const Offset(0, 0.012),
+    end: Offset.zero,
+  ).animate(
+    CurvedAnimation(parent: _controller, curve: AppMotion.standard),
   );
 
   @override
   void didUpdateWidget(covariant FadeIndexedStack oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.index != widget.index) {
+      if (AppMotion.reduce(context)) {
+        _controller.value = 1;
+        return;
+      }
       _controller.forward(from: 0);
     }
   }
@@ -435,18 +451,23 @@ class _FadeIndexedStackState extends State<FadeIndexedStack>
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _opacity,
-      // 用 IndexedStack 承载页面：所有页面都参与布局、只有当前页被绘制，
-      // 页面状态（滚动位置、选中日期、输入内容）因此不会丢失。
-      child: IndexedStack(
-        index: widget.index,
-        sizing: StackFit.expand,
-        children: <Widget>[
-          for (int i = 0; i < widget.children.length; i++)
-            TickerMode(enabled: i == widget.index, child: widget.children[i]),
-        ],
-      ),
+    // 用 IndexedStack 承载页面：所有页面都参与布局、只有当前页被绘制，
+    // 页面状态（滚动位置、选中日期、输入内容）因此不会丢失。
+    final Widget stack = IndexedStack(
+      index: widget.index,
+      sizing: StackFit.expand,
+      children: <Widget>[
+        for (int i = 0; i < widget.children.length; i++)
+          TickerMode(enabled: i == widget.index, child: widget.children[i]),
+      ],
+    );
+
+    if (AppMotion.reduce(context)) {
+      return stack;
+    }
+    return SlideTransition(
+      position: _offset,
+      child: FadeTransition(opacity: _opacity, child: stack),
     );
   }
 }

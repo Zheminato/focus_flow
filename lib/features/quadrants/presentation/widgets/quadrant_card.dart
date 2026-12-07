@@ -2,10 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/models/plan_entry.dart';
 import '../../../../shared/models/quadrant.dart';
 import '../../../../shared/utils/date_labels.dart';
+import '../../../../shared/widgets/motion.dart';
 
 /// 四象限中的单个象限卡片：标题、计划数量、计划列表 / 空状态。
 ///
@@ -112,11 +114,14 @@ class QuadrantCard extends StatelessWidget {
                     itemCount: plans.length,
                     itemBuilder: (BuildContext context, int index) {
                       final PlanEntry plan = plans[index];
-                      return _QuadrantPlanRow(
-                        plan: plan,
-                        today: today,
-                        accent: accent,
-                        onTap: () => onToggle(plan.id),
+                      return MotionListItem(
+                        index: index,
+                        child: _QuadrantPlanRow(
+                          plan: plan,
+                          today: today,
+                          accent: accent,
+                          onTap: () => onToggle(plan.id),
+                        ),
                       );
                     },
                   ),
@@ -145,7 +150,9 @@ class _QuadrantPlanRow extends StatelessWidget {
     final AppPalette palette = AppPalette.of(context);
     final bool done = plan.isDone;
 
-    return InkWell(
+    return MotionPressTint(
+      radius: 8,
+      child: InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
@@ -153,7 +160,9 @@ class _QuadrantPlanRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Container(
+            AnimatedContainer(
+              duration: AppMotion.of(context, AppMotion.quick),
+              curve: AppMotion.standard,
               width: 5,
               height: 5,
               margin: const EdgeInsets.only(top: 6),
@@ -167,6 +176,8 @@ class _QuadrantPlanRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
+                  // 标题样式直接挂在 Text 上：已完成时它带删除线，
+                  // 既有测试与快照都按这个读，不额外套 AnimatedDefaultTextStyle。
                   Text(
                     plan.title,
                     maxLines: 2,
@@ -197,7 +208,7 @@ class _QuadrantPlanRow extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

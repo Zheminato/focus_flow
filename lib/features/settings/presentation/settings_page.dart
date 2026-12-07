@@ -8,6 +8,7 @@ import '../../../app/copy/copy_provider.dart';
 import '../../../app/state/app_scope.dart';
 import '../../../app/state/app_state.dart';
 import '../../../app/state/theme_controller.dart';
+import '../../../app/theme/app_motion.dart';
 import '../../../app/theme/app_palette.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/theme_preset.dart';
@@ -17,6 +18,7 @@ import '../../../shared/utils/feedback.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/brand_mark.dart';
+import '../../../shared/widgets/motion.dart';
 import '../../../shared/widgets/page_header.dart';
 import '../../../shared/widgets/round_back_button.dart';
 import 'about_page.dart';
@@ -409,12 +411,13 @@ class _CopyStyleCard extends StatelessWidget {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
 
-    return InkWell(
+    return MotionPress(
+      child: InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppDimens.smallRadius + 2),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
+        duration: AppMotion.of(context, AppMotion.base),
+        curve: AppMotion.standard,
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         decoration: BoxDecoration(
           color: selected
@@ -461,8 +464,9 @@ class _CopyStyleCard extends StatelessWidget {
                     ),
                   ),
                 const Spacer(),
-                Icon(
-                  selected
+                // 选中态换图标：淡入 + 弹一下，比硬切换更能说明「刚选中」
+                MotionIconSwitch(
+                  icon: selected
                       ? Icons.check_circle_rounded
                       : Icons.radio_button_unchecked,
                   size: 19,
@@ -536,7 +540,7 @@ class _CopyStyleCard extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -764,7 +768,11 @@ class _PresetChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Column(
           children: <Widget>[
-            Container(
+            // 色块本身只管颜色，选中的描边与勾号在这里做过渡：
+            // 30×30 的小圆点上突然出现的勾号是最容易「跳」的地方。
+            AnimatedContainer(
+              duration: AppMotion.of(context, AppMotion.quick),
+              curve: AppMotion.standard,
               width: 30,
               height: 30,
               decoration: BoxDecoration(
@@ -776,7 +784,11 @@ class _PresetChip extends StatelessWidget {
                 ),
               ),
               child: selected
-                  ? const Icon(Icons.check_rounded, size: 15, color: Colors.white)
+                  ? const MotionIconSwitch(
+                      icon: Icons.check_rounded,
+                      size: 15,
+                      color: Colors.white,
+                    )
                   : null,
             ),
             const SizedBox(height: 5),

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
 import '../../../../app/state/app_state.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
 
@@ -100,7 +101,7 @@ class _FocusGoalSheetState extends State<FocusGoalSheet> {
                   GestureDetector(
                     onTap: () => setState(() => _value = preset),
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
+                      duration: AppMotion.of(context, AppMotion.quick),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 7,

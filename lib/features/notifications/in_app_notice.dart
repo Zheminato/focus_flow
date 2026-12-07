@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme/app_motion.dart';
 import '../../app/theme/app_palette.dart';
 
 /// 应用内的轻量提示：计时结束 / 计划提醒。
@@ -152,7 +153,7 @@ class _BannerSlotState extends State<_BannerSlot> {
   Widget build(BuildContext context) {
     final InAppNotice? notice = widget.center.current;
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
+      duration: AppMotion.of(context, AppMotion.base),
       transitionBuilder: (Widget child, Animation<double> animation) {
         return FadeTransition(
           opacity: animation,

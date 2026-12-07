@@ -329,7 +329,11 @@ abstract class AppCopy {
 
   String get planSheetHint;
 
+  /// 计划编辑器底部「四象限归类」区域的标题
   String get planSheetQuadrantLabel;
+
+  /// 四象限归类的第一个选项：这条计划不进入任何象限
+  String get planSheetQuadrantNone;
 
   String get planSheetSubmit;
 

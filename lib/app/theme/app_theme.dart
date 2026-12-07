@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_motion.dart';
 import 'app_palette.dart';
 import 'app_typography.dart';
 
@@ -136,6 +137,8 @@ class AppTheme {
           minimumSize: const Size(0, 52),
           padding: const EdgeInsets.symmetric(horizontal: 24),
           shape: const StadiumBorder(),
+          // 状态过渡（按下 / 抬起 / 禁用）统一走规范里的 quick
+          animationDuration: AppMotion.quick,
           textStyle: const TextStyle(
             fontSize: 15,
             fontWeight: FontWeight.w600,
@@ -150,6 +153,7 @@ class AppTheme {
           foregroundColor: scheme.primary,
           side: BorderSide(color: palette.border),
           shape: const StadiumBorder(),
+          animationDuration: AppMotion.quick,
           textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         ),
       ),
@@ -159,6 +163,7 @@ class AppTheme {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           foregroundColor: scheme.primary,
           shape: const StadiumBorder(),
+          animationDuration: AppMotion.quick,
           textStyle: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
         ),
       ),

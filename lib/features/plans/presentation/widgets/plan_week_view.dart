@@ -501,7 +501,7 @@ class _AllDayChip extends StatelessWidget {
     final Color color = plan.isDone
         ? palette.textTertiary.withValues(alpha: 0.5)
         : (colorOf?.call(plan) ??
-              palette.quadrantColor(plan.quadrant.paletteIndex));
+              palette.planColor(plan.quadrant));
 
     final Widget chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1.5),
@@ -786,7 +786,7 @@ class _PositionedBlock extends StatelessWidget {
     final Color color = plan.isDone
         ? palette.textTertiary.withValues(alpha: 0.55)
         : (colorOf?.call(plan) ??
-              palette.quadrantColor(plan.quadrant.paletteIndex));
+              palette.planColor(plan.quadrant));
 
     final DateTime end = resizeEnd ?? plan.endAt ?? plan.at;
     final double minutes = end.difference(plan.at).inMinutes.toDouble();

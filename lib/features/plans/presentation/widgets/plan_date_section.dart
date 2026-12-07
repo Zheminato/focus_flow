@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/copy/app_copy.dart';
 import '../../../../app/copy/copy_provider.dart';
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
 import 'month_calendar.dart';
@@ -119,8 +120,8 @@ class PlanDateSection extends StatelessWidget {
         const SizedBox(height: 6),
         // 收起时只有一周，展开时换成整月；两种形态互相替换，不叠着占高度
         AnimatedSize(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
+          duration: AppMotion.of(context, AppMotion.base),
+          curve: AppMotion.standard,
           alignment: Alignment.topCenter,
           child: expanded
               ? MonthCalendar(

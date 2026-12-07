@@ -194,7 +194,7 @@ class SqlitePlanSeriesRepository implements PlanSeriesRepository {
       'id': series.id,
       'title': series.title,
       'note': series.note,
-      'quadrant': series.quadrant.name,
+      'quadrant': series.quadrant?.name ?? '',
       'start_at': series.startAt.millisecondsSinceEpoch,
       'end_at': series.endAt?.millisecondsSinceEpoch,
       'all_day': series.allDay ? 1 : 0,
@@ -289,7 +289,7 @@ class SqlitePlanSeriesRepository implements PlanSeriesRepository {
     return List<String>.unmodifiable(ids);
   }
 
-  static Quadrant _quadrantOf(Object? value) {
+  static Quadrant? _quadrantOf(Object? value) {
     if (value is String) {
       for (final Quadrant quadrant in Quadrant.values) {
         if (quadrant.name == value) {
@@ -297,6 +297,6 @@ class SqlitePlanSeriesRepository implements PlanSeriesRepository {
         }
       }
     }
-    return Quadrant.importantNotUrgent;
+    return null;
   }
 }

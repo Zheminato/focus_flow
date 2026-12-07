@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -102,8 +103,8 @@ class _DayCell extends StatelessWidget {
             ),
             const SizedBox(height: 7),
             AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOut,
+              duration: AppMotion.of(context, AppMotion.quick),
+              curve: AppMotion.standard,
               width: 34,
               height: 34,
               alignment: Alignment.center,

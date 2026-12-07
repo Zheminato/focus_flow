@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/theme/app_motion.dart';
 import '../../../../app/theme/app_palette.dart';
 import '../../../../shared/utils/date_labels.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -137,8 +138,8 @@ class MonthCalendar extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: <Widget>[
               AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
+                duration: AppMotion.of(context, AppMotion.quick),
+                curve: AppMotion.standard,
                 width: 30,
                 height: 30,
                 alignment: Alignment.center,
