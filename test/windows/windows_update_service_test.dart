@@ -290,7 +290,7 @@ class _FakeResponse extends StreamView<List<int>>
   @override
   final int contentLength;
   @override
-  final headers;
+  final HttpHeaders headers;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

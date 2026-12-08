@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 
 import '../../../../app/branding/app_branding.dart';
 import '../../../../shared/widgets/app_card.dart';
@@ -113,14 +112,44 @@ class _WindowsUpdateCardState extends State<WindowsUpdateCard> {
   Future<void> _showFolder() => _run(() async {
     final folder = _downloaded!.parent.path;
     final root = Platform.environment['SystemRoot'];
-    if (root == null || !p.isAbsolute(root)) {
+    if (root == null || !File(root).isAbsolute) {
       throw const WindowsUpdateException('无法打开下载目录，请手动打开显示的文件路径。');
     }
-    await Process.start(p.join(root, 'explorer.exe'), [
-      folder,
-    ], mode: ProcessStartMode.detached);
+    await Process.start(
+      File.fromUri(Directory(root).uri.resolve('explorer.exe')).path,
+      [folder],
+      mode: ProcessStartMode.detached,
+    );
     if (mounted) setState(() => _status = '已打开下载目录。请解压到新目录，不要覆盖原便携版。');
   }, '正在打开下载目录…');
+
+  Future<void> _showReleases() => _run(() async {
+    const releaseList =
+        'https://github.com/Zheminato/focus_flow/releases?q=windows-v';
+    final root = Platform.environment['SystemRoot'];
+    if (root == null || !File(root).isAbsolute) {
+      throw const WindowsUpdateException(
+        '无法打开浏览器。请在 GitHub 的 FocusFlow 发行页查找 windows-v 标签。',
+      );
+    }
+    try {
+      await Process.start(
+        File.fromUri(Directory(root).uri.resolve('explorer.exe')).path,
+        [releaseList],
+        mode: ProcessStartMode.detached,
+      );
+    } on ProcessException {
+      throw const WindowsUpdateException(
+        '无法打开浏览器。请在 GitHub 的 FocusFlow 发行页查找 windows-v 标签。',
+      );
+    }
+    if (mounted) {
+      setState(
+        () => _status =
+            '请在官方发行页选择 windows-v 标签下的安装包或便携包，并对照随附的 SHA256SUMS.txt 校验。',
+      );
+    }
+  }, '正在打开官方 GitHub 发行页…');
 
   @override
   Widget build(BuildContext context) {
@@ -153,6 +182,10 @@ class _WindowsUpdateCardState extends State<WindowsUpdateCard> {
               OutlinedButton(
                 onPressed: _busy ? null : _check,
                 child: const Text('检查更新'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : _showReleases,
+                child: const Text('打开 GitHub Windows 发行页'),
               ),
               if (_update != null && _downloaded == null)
                 FilledButton(

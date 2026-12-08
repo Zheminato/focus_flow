@@ -87,6 +87,7 @@ void main() {
     service.checkResult.completeError(const WindowsUpdateException('模拟错误'));
     await tester.pumpAndSettle();
     expect(find.text('模拟错误'), findsOneWidget);
+    expect(find.text('打开 GitHub Windows 发行页'), findsOneWidget);
     final button = tester.widget<OutlinedButton>(
       find.widgetWithText(OutlinedButton, '检查更新'),
     );
