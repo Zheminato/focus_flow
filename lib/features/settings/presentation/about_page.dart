@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/branding/app_branding.dart';
@@ -10,6 +12,7 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_page.dart';
 import '../../../shared/widgets/brand_mark.dart';
 import '../../../shared/widgets/round_back_button.dart';
+import 'widgets/windows_update_card.dart';
 
 /// 关于页。
 ///
@@ -112,6 +115,10 @@ class AboutPage extends StatelessWidget {
               ],
             ),
           ),
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) ...[
+            const SizedBox(height: 14),
+            const WindowsUpdateCard(),
+          ],
           const SizedBox(height: 14),
           // 数据说明：必须与代码行为一致，不写没有做的事
           AppCard(
