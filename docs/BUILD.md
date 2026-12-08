@@ -8,7 +8,7 @@
 flutter pub get --enforce-lockfile
 $env:FOCUSFLOW_BUILD_WINDOWS_RELEASE = '1'
 Remove-Item Env:FOCUSFLOW_BUILD_R2_NATIVE_PREVIEW -ErrorAction SilentlyContinue
-flutter build windows --release --no-pub --dart-define=FOCUSFLOW_WINDOWS_RELEASE=true --build-name=1.0.0 --build-number=1
+flutter build windows --release --no-pub --dart-define=FOCUSFLOW_WINDOWS_RELEASE=true --build-name=1.0.1 --build-number=2
 ```
 
 两个正式构建开关分别控制 Win32 编译和 Dart 功能入口，必须同时设置。产物位于 `build/windows/x64/runner/Release/`；原始 `focus_flow.exe` 在打包时改名为 `FocusFlow.exe`。也可以执行 `flutter test` 运行默认自动化测试，不必启用任何生产运行环境变量。

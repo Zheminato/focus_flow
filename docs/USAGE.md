@@ -14,7 +14,7 @@
 | 32 位 x86 Windows；Windows 10 ARM64 | **不支持**：没有 x86 或 ARM64 原生发行包，Windows 10 ARM64 仅模拟 x86，不能运行本次 x64 包。 |
 | Windows 11 ARM64 | **理论上可尝试 x64 模拟，未实测，不列入正式支持**；没有原生 ARM64 包。 |
 
-- **安装版**：运行 `FocusFlow-1.0.0-Windows-x64-Setup.exe`。按当前用户安装（`PrivilegesRequired=lowest`），不请求管理员权限。默认放在 `%LOCALAPPDATA%\Programs\FocusFlow Desktop`；自选目录也须允许当前用户写入，不要选受保护的系统目录。开始菜单快捷方式默认创建，桌面快捷方式可选。安装包未签名，系统可能显示「未知发布者」；请核对来源和 SHA-256。
+- **安装版**：运行 `FocusFlow-1.0.1-Windows-x64-Setup.exe`。按当前用户安装（`PrivilegesRequired=lowest`），不请求管理员权限。默认放在 `%LOCALAPPDATA%\Programs\FocusFlow Desktop`；自选目录也须允许当前用户写入，不要选受保护的系统目录。开始菜单快捷方式默认创建，桌面快捷方式可选。安装包未签名，系统可能显示「未知发布者」；请核对来源和 SHA-256。
 - **便携版**：将 ZIP 完整解压到普通可写文件夹，双击 `FocusFlow.exe`；不需要管理员权限。不要直接从压缩包运行或只复制 EXE；保留同级 DLL、`data` 和 `portable.flag`。
 - **运行依赖**：两包均随附 `flutter_windows.dll`、应用资源和应用本地 VC++ DLL（`msvcp140.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`）。UCRT 与 `winsqlite3.dll` 由 Windows 提供。按上述方式正常运行，不用另装 VC++ Redistributable、.NET、Java、Flutter、Android SDK 或 Visual Studio。如果提示文件缺失，先核对系统构建号并重新完整安装或解压，不要从第三方网站下载零散 DLL。
 

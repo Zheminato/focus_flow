@@ -6,15 +6,15 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $out = [IO.Path]::GetFullPath($OutputDir)
-$stage = Join-Path $out 'FocusFlow-1.0.0'
-$zip = Join-Path $out 'FocusFlow-1.0.0-Windows-x64-Portable.zip'
+$stage = Join-Path $out 'FocusFlow-1.0.1'
+$zip = Join-Path $out 'FocusFlow-1.0.1-Windows-x64-Portable.zip'
 $build = Join-Path $root 'build\windows\x64\runner\Release'
 $bin = Join-Path $build 'focus_flow.exe'
 if ((Get-Item -LiteralPath $bin).VersionInfo.ProductName -ne 'FocusFlow' -or
     (Get-Item -LiteralPath $bin).VersionInfo.OriginalFilename -ne 'FocusFlow.exe') {
   throw 'Build the formal Windows executable first.'
 }
-foreach ($path in @($stage, $zip, (Join-Path $out 'FocusFlow-1.0.0-Windows-x64-Setup.exe'))) {
+foreach ($path in @($stage, $zip, (Join-Path $out 'FocusFlow-1.0.1-Windows-x64-Setup.exe'))) {
   if (Test-Path -LiteralPath $path) { throw "Output already exists: $path" }
 }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null

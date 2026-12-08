@@ -4,8 +4,8 @@
 [Setup]
 AppId={{837EE275-2577-4B71-B4BF-CAA630943487}
 AppName=FocusFlow
-AppVersion=1.0.0
-AppVerName=FocusFlow 1.0.0
+AppVersion=1.0.1
+AppVerName=FocusFlow 1.0.1
 AppPublisher=FocusFlow contributors
 DefaultDirName={localappdata}\Programs\FocusFlow Desktop
 DefaultGroupName=FocusFlow
@@ -16,9 +16,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 UninstallDisplayIcon={app}\FocusFlow.exe
-UninstallDisplayName=FocusFlow 1.0.0
+UninstallDisplayName=FocusFlow 1.0.1
 SetupIconFile=..\..\..\windows\runner\resources\app_icon.ico
-OutputBaseFilename=FocusFlow-1.0.0-Windows-x64-Setup
+OutputBaseFilename=FocusFlow-1.0.1-Windows-x64-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -26,10 +26,10 @@ CloseApplications=yes
 CloseApplicationsFilter=FocusFlow.exe
 RestartApplications=no
 VersionInfoCompany=FocusFlow contributors
-VersionInfoDescription=FocusFlow 1.0.0 Setup
+VersionInfoDescription=FocusFlow 1.0.1 Setup
 VersionInfoProductName=FocusFlow
-VersionInfoVersion=1.0.0.0
-VersionInfoProductVersion=1.0.0.0
+VersionInfoVersion=1.0.1.0
+VersionInfoProductVersion=1.0.1.0
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

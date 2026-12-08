@@ -1,4 +1,4 @@
-# FocusFlow V1.0.0
+# FocusFlow V1.0.1
 
 FocusFlow 是面向个人的 Windows 桌面时间管理应用。用收集箱记下临时想法，把要做的事排进日历，再用专注计时执行和回顾。
 
@@ -9,8 +9,8 @@ FocusFlow 是面向个人的 Windows 桌面时间管理应用。用收集箱记�
 
 ## 下载与启动
 
-- **安装版**：运行 `FocusFlow-1.0.0-Windows-x64-Setup.exe`，可选择安装位置。安装后从开始菜单运行；桌面快捷方式可选。
-- **便携版**：将 `FocusFlow-1.0.0-Windows-x64-Portable.zip` 完整解压到可写目录，双击 `FocusFlow.exe`。保留旁边的 DLL、`data` 目录和 `portable.flag`。
+- **安装版**：运行 `FocusFlow-1.0.1-Windows-x64-Setup.exe`，可选择安装位置。安装后从开始菜单运行；桌面快捷方式可选。
+- **便携版**：将 `FocusFlow-1.0.1-Windows-x64-Portable.zip` 完整解压到可写目录，双击 `FocusFlow.exe`。保留旁边的 DLL、`data` 目录和 `portable.flag`。
 
 ## Windows 系统要求
 
