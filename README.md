@@ -35,6 +35,6 @@ FocusFlow 是面向个人的 Windows 桌面时间管理应用。用收集箱记�
 
 Windows 版可通过受控的本机 MCP 接口查询和管理 FocusFlow。默认关闭；无需对外开放端口。安装版、便携版、stdio 桥接和本机 HTTP 的配置示例见 [MCP 接入指南](tool/mcp/README.md)。使用 Agent 管理日程时，可安装 [FocusFlow Skill](tool/mcp/skills/focusflow/SKILL.md)，并参考 [客户端配置示例](tool/mcp/examples/)。
 
-[使用说明](docs/USAGE.md) · [Windows 构建指南](docs/BUILD.md) · [V1.0.0 版本说明](docs/RELEASE-v1.0.0.md) · [第三方许可](THIRD-PARTY-NOTICES.md)
+[使用说明](docs/USAGE.md) · [Windows 构建指南](docs/BUILD.md) · [V1.0.1 版本说明](docs/RELEASE-v1.0.1.md) · [下载正式版](https://github.com/Zheminato/focus_flow/releases/tag/windows-v1.0.1) · [第三方许可](THIRD-PARTY-NOTICES.md)
 
 原项目：[Zheminato/focus_flow](https://github.com/Zheminato/focus_flow)。代码采用 [MIT License](LICENSE)，保留原作者版权声明。
