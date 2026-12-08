@@ -14,6 +14,8 @@ A Flutter-based personal focus and time management app.
 
 ## 下载与安装
 
+### Android
+
 - 最新版本下载页：<https://github.com/Zheminato/focus_flow/releases/latest>
 - 推荐文件：`FocusFlow-1.1.1-Android-arm64.apk`（arm64-v8a，适用于绝大多数近年的 Android 手机与平板）
 - 系统要求：Android 7.0（API 24）及以上
@@ -23,6 +25,14 @@ A Flutter-based personal focus and time management app.
   3. 已安装 V1.0.0 的用户可直接覆盖升级，本地数据保留。
 
 本应用未上架 Google Play，仅通过 GitHub Releases 分发。仓库不提供其他渠道的安装包，也不提供 iOS 版本。
+
+### Windows
+
+Windows V1.0.0 提供桌面日历、计划与四象限、专注计时、迷你计时窗和全局快记。支持 Windows 10 22H2 / Windows 11（x64），提供安装版和免安装便携版。
+
+- [Windows 源码（windows 分支）](https://github.com/Zheminato/focus_flow/tree/windows)
+- [Windows V1.0.0 下载与系统要求](https://github.com/Zheminato/focus_flow/releases/tag/windows-v1.0.0)
+- [Windows 实拍截图](https://github.com/Zheminato/focus_flow/tree/windows-v1.0.0/docs/screenshots/windows)
 
 ---
 
@@ -230,6 +240,13 @@ V0.5.0 及更早版本的开发报告为本地留存，不随仓库分发。
 ## 独立性声明
 
 FocusFlow 是独立开发的开源时间管理应用，与其他番茄钟或时间管理软件没有官方关联，也不使用任何第三方软件的商标、Logo 或品牌元素。
+
+---
+
+## 开发与维护
+
+- [Zheminato](https://github.com/Zheminato)：项目原作者，负责 Android 端开发与维护。
+- [wl151](https://github.com/wl151)：负责 Windows 端开发与维护。
 
 ---
 
