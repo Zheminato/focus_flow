@@ -44,7 +44,10 @@ std::vector<BYTE> CurrentTokenUser() {
                      GetTokenInformation(token, TokenUser, user.data(), length,
                                          &length);
   CloseHandle(token);
-  return valid ? user : std::vector<BYTE>{};
+  if (!valid) return {};
+  // TOKEN_USER contains a SID pointer into its own backing byte buffer. Move
+  // (or elide) this vector on return; copying it would leave a dangling SID.
+  return user;
 }
 
 bool PrivateToCurrentUser(HANDLE handle) {
@@ -155,7 +158,7 @@ OpenStatus OpenPrivateFile(const std::wstring& path, DWORD size,
 // Write a new private file and flush it before making it the settings marker.
 // The token uses CREATE_NEW, so an existing credential is never overwritten.
 bool CreatePrivateFile(const std::wstring& path, const void* content,
-                       DWORD length) {
+                       DWORD length, const std::wstring* replace = nullptr) {
   PrivateSecurity permissions;
   if (!permissions.Set(false)) return false;
   ScopedHandle file;
@@ -165,7 +168,22 @@ bool CreatePrivateFile(const std::wstring& path, const void* content,
   if (file.value == INVALID_HANDLE_VALUE) return false;
   DWORD written = 0;
   if (WriteFile(file.value, content, length, &written, nullptr) &&
-      written == length && FlushFileBuffers(file.value)) return true;
+      written == length && FlushFileBuffers(file.value)) {
+    if (!replace) return true;
+    // Publish while retaining the non-shared creation handle; scanners and
+    // other processes cannot open or replace the staged file between steps.
+    const auto name_size = replace->size() * sizeof(wchar_t);
+    std::vector<BYTE> storage(sizeof(FILE_RENAME_INFO) + name_size);
+    auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
+    rename->ReplaceIfExists = TRUE;
+    rename->RootDirectory = nullptr;
+    rename->FileNameLength = static_cast<DWORD>(name_size);
+    std::copy(replace->begin(), replace->end(), rename->FileName);
+    if (SetFileInformationByHandle(file.value, FileRenameInfo, rename,
+                                    static_cast<DWORD>(storage.size()))) {
+      return true;
+    }
+  }
   FILE_DISPOSITION_INFO disposition{};
   disposition.DeleteFile = TRUE;
   SetFileInformationByHandle(file.value, FileDispositionInfo, &disposition,
@@ -197,11 +215,7 @@ class McpSettings {
     const std::wstring temp = marker + L"." + std::to_wstring(GetCurrentProcessId()) +
                               L"." + std::to_wstring(GetTickCount64()) + L".tmp";
     const char byte = value ? '1' : '0';
-    if (!CreatePrivateFile(temp, &byte, sizeof(byte))) return false;
-    if (MoveFileExW(temp.c_str(), marker.c_str(),
-                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
-    DeleteFileW(temp.c_str());
-    return false;
+    return CreatePrivateFile(temp, &byte, sizeof(byte), &marker);
   }
 
   bool PrepareCredential(bool generate, std::string* token) {
