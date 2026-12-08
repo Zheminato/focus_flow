@@ -16,6 +16,12 @@ class LocalTaskMcp {
   static const int port = 43541;
   static const String path = '/mcp';
   final HttpServer server;
+  bool _closed = false;
+
+  Future<void> close() async {
+    _closed = true;
+    await server.close(force: true);
+  }
   final String token;
   final Map<String, FocusFlowMcpTool> extraTools;
   final List<Map<String, Object?>> Function(bool, int) list;
@@ -93,6 +99,11 @@ class LocalTaskMcp {
         input = jsonDecode(utf8.decode(body));
       } on FormatException {
         input = null;
+      }
+      if (_closed) {
+        response.statusCode = HttpStatus.serviceUnavailable;
+        await response.close();
+        return;
       }
       final result = await _dispatch(input);
       if (result == null) {

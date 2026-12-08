@@ -31,6 +31,8 @@ import 'widgets/data_sync_section.dart';
 import 'widgets/notification_section.dart';
 import 'widgets/theme_color_sheet.dart';
 import 'widgets/windows_notification_settings.dart';
+import 'widgets/windows_mcp_settings.dart';
+import '../../mcp/local_mcp_settings.dart';
 
 /// 设置页：品牌信息、表达风格、主题、关于。
 ///
@@ -279,6 +281,10 @@ class SettingsPage extends StatelessWidget {
             padding: EdgeInsets.all(12),
             child: DesktopQuickRecordSettings(),
           ),
+        ],
+        if (hasWindowsR2 && LocalMcpScope.maybeOf(context) != null) ...[
+          const SizedBox(height: 26),
+          const WindowsMcpSettings(),
         ],
         const SizedBox(height: 26),
         const _DataSection(),

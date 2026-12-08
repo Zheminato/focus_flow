@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "windows_credentials.cpp"
+  "mcp_settings.cpp"
   "backup_destination.cpp"
   "desktop_mini_window.cpp"
   "quick_record_window.cpp"
@@ -32,10 +33,10 @@ endif()
 
 if(FOCUSFLOW_R2_NATIVE_PREVIEW OR FOCUSFLOW_WINDOWS_RELEASE)
   target_compile_definitions(${BINARY_NAME} PRIVATE "FOCUSFLOW_R2_WINDOWS=1")
+  target_link_libraries(${BINARY_NAME} PRIVATE bcrypt)
 endif()
 if(FOCUSFLOW_WINDOWS_RELEASE)
   target_compile_definitions(${BINARY_NAME} PRIVATE "FOCUSFLOW_WINDOWS_RELEASE=1")
-  target_link_libraries(${BINARY_NAME} PRIVATE bcrypt)
 elseif(FOCUSFLOW_R2_NATIVE_PREVIEW)
   target_compile_definitions(${BINARY_NAME} PRIVATE "FOCUSFLOW_R2_NATIVE_PREVIEW=1")
 endif()

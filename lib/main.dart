@@ -47,6 +47,7 @@ import 'data/sync/sync_change_log.dart';
 import 'data/sync/sync_store.dart';
 import 'data/sync/webdav_config.dart';
 import 'features/mcp/focus_flow_mcp_tools.dart';
+import 'features/mcp/local_mcp_settings.dart';
 import 'features/timer/application/timer_controller.dart';
 import 'features/timer/data/sqlite_timer_state_store.dart';
 import 'features/timer/data/timer_state_store.dart';
@@ -236,15 +237,16 @@ Future<void> _start() async {
     }
   }
 
-  // Activate opt-in MCP only when profile migration and date/reminder startup
-  // have succeeded. A failed profile must not leave a listening bridge.
+  // The native store owns the token ACL and per-profile opt-in state.
   DesktopAppControl? control;
-  final mcpTokenFile = Platform.environment['FOCUSFLOW_MCP_TOKEN_FILE'];
-  if (Platform.isWindows && mcpTokenFile != null && !migration.failed) {
-    try {
-      final token = (await File(mcpTokenFile).readAsString()).trim();
-      final candidate = DesktopAppControl(themeController, copyController);
-      await startFocusFlowMcpBridge(
+  LocalMcpSettingsController? mcpSettings;
+  if (hasWindowsR2 && !migration.failed) {
+    final candidate = DesktopAppControl(themeController, copyController);
+    control = candidate;
+    mcpSettings = LocalMcpSettingsController(const WindowsMcpSettingsStore(), (
+      token,
+    ) async {
+      final service = await startFocusFlowMcpBridge(
         token: token,
         appState: appState,
         timerController: timerController,
@@ -257,8 +259,8 @@ Future<void> _start() async {
         confirm: candidate.confirm,
         uiTools: candidate.tools,
         enableR2Search: isR2Preview,
-        // A separate loopback port is allowed only for a test data profile.
-        listenPort: Platform.environment['FOCUSFLOW_TEST_MODE'] == '1'
+        // Only an isolated preview may use a separate test port.
+        listenPort: isWindowsR2Preview
             ? (int.tryParse(
                         Platform.environment['FOCUSFLOW_TEST_MCP_PORT'] ?? '',
                       ) ??
@@ -266,24 +268,28 @@ Future<void> _start() async {
                   .clamp(1024, 65535)
             : 43541,
       );
-      control = candidate;
-    } catch (_) {
-      debugPrint('FocusFlow local MCP did not start.');
-    }
+      return service.close;
+    });
+    await mcpSettings.initialize(
+      legacyShortcut: Platform.environment['FOCUSFLOW_MCP_CLI_OVERRIDE'] == '1',
+    );
   }
 
+  final app = FocusFlowApp(
+    dateEvents: dateEvents,
+    searchHistoryStore: isR2Preview && !migration.failed
+        ? SearchHistoryStore(database)
+        : null,
+    reminders: reminderRunner,
+    timerController: timerController,
+    themeController: themeController,
+    appState: appState,
+    copyController: copyController,
+    desktopControl: control,
+  );
   runApp(
-    FocusFlowApp(
-      dateEvents: dateEvents,
-      searchHistoryStore: isR2Preview && !migration.failed
-          ? SearchHistoryStore(database)
-          : null,
-      reminders: reminderRunner,
-      copyController: copyController,
-      themeController: themeController,
-      timerController: timerController,
-      appState: appState,
-      desktopControl: control,
-    ),
+    mcpSettings == null
+        ? app
+        : LocalMcpScope(controller: mcpSettings, child: app),
   );
 }

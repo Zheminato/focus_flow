@@ -2,6 +2,7 @@
 #include "desktop_caption.h"
 #include "windows_credentials.h"
 #include "backup_destination.h"
+#include "mcp_settings.h"
 #ifdef FOCUSFLOW_R2_WINDOWS
 #include "preview_login_startup.h"
 #endif
@@ -45,6 +46,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  RegisterFocusFlowMcpSettings(flutter_controller_->engine()->messenger());
   wchar_t test_mode[4] = {};
   if (!(GetEnvironmentVariableW(L"FOCUSFLOW_TEST_MODE", test_mode, 4) == 1 &&
         test_mode[0] == L'1')) {
