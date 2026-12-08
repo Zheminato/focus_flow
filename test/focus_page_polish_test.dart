@@ -7,6 +7,7 @@ import 'package:focus_flow/app/state/app_state.dart';
 import 'package:focus_flow/features/timer/application/timer_controller.dart';
 import 'package:focus_flow/features/timer/presentation/focus_timer_page.dart';
 import 'package:focus_flow/features/timer/presentation/widgets/timer_mini_bar.dart';
+import 'package:focus_flow/shared/models/plan_entry.dart';
 
 import 'support/fake_clock.dart';
 
@@ -74,14 +75,19 @@ void main() {
     expect(text.style?.fontWeight, FontWeight.w600);
   });
 
-  testWidgets('四象限顶部计数改用全部日期口径，不再写「今日 N 项」', (
+  testWidgets('四象限顶部计数改用当前范围口径，不再写「今日 N 项」', (
     WidgetTester tester,
   ) async {
     await pumpApp(tester);
     await tester.tap(navItem('四象限'));
     await tester.pumpAndSettle();
 
-    final int total = state.planCount;
+    // V1.1.2 起计数跟「当前范围」走，默认范围是今天：
+    // 只数今天归了类的计划，明天那条不算在内。
+    final int total = state.todayPlans
+        .where((PlanEntry plan) => plan.inQuadrant)
+        .length;
+    expect(total, 2, reason: '演示数据今天有两条归了类的计划');
     expect(find.text('共 $total 项'), findsOneWidget);
     expect(find.text('今日 $total 项'), findsNothing);
   });

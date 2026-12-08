@@ -11,6 +11,7 @@ import 'package:focus_flow/features/timer/domain/timer_mode.dart';
 import 'package:focus_flow/shared/models/focus_session.dart';
 import 'package:focus_flow/shared/models/plan_entry.dart';
 import 'package:focus_flow/shared/models/quadrant.dart';
+import 'package:focus_flow/shared/models/quadrant_range.dart';
 
 /// V1.1.1 Bug 2：重复计划在四象限里只显示「今天」的那一期。
 ///
@@ -293,8 +294,8 @@ void main() {
     });
   });
 
-  group('普通计划不受影响', () {
-    test('非重复计划仍按 V1.1.0 口径全部展示，包括明天的', () {
+  group('普通计划同样受范围约束', () {
+    test('日视图只看今天，周视图含本周其余日，月视图含本月', () {
       final AppState state = buildState(<PlanEntry>[
         plain('n1', '今天的事', at(today, 10)),
         plain('n2', '明天的事', at(tomorrow, 10)),
@@ -303,10 +304,33 @@ void main() {
       ]);
       addTearDown(state.dispose);
 
+      // V1.1.2 起普通计划不再「不看日期」：默认日视图只剩当天两条，
+      // 已完成的沉到末尾。
       expect(
         titlesIn(state.plansInQuadrant(Quadrant.importantNotUrgent)),
-        // 按时间升序：今天 10 点、今天 11 点（已完成）、明天、下周
-        <String>['今天的事', '已经做完的事', '明天的事', '下周的事'],
+        <String>['今天的事', '已经做完的事'],
+      );
+
+      // 本周（12 月 1 日那周的周一 ~ 周日）含明天，不含下周同一时刻
+      expect(
+        titlesIn(
+          state.plansInQuadrant(
+            Quadrant.importantNotUrgent,
+            range: QuadrantRange.week,
+          ),
+        ),
+        <String>['今天的事', '明天的事', '已经做完的事'],
+      );
+
+      // 本月 12 月：今天、明天、下周都在范围内
+      expect(
+        titlesIn(
+          state.plansInQuadrant(
+            Quadrant.importantNotUrgent,
+            range: QuadrantRange.month,
+          ),
+        ),
+        <String>['今天的事', '明天的事', '下周的事', '已经做完的事'],
       );
     });
 

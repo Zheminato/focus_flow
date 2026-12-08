@@ -30,6 +30,7 @@ import '../../shared/models/inbox_note.dart';
 import '../../shared/models/plan_entry.dart';
 import '../../shared/models/plan_series.dart';
 import '../../shared/models/quadrant.dart';
+import '../../shared/models/quadrant_range.dart';
 import '../../shared/models/recurrence_rule.dart';
 import '../../shared/models/sample_content.dart';
 import '../../shared/models/tag.dart';
@@ -913,18 +914,22 @@ class AppState extends ChangeNotifier {
     return doneTodayPlanCount / total;
   }
 
-  /// 某个象限的计划（全部日期，按时间升序）
+  /// 某个象限在指定范围内要处理的事（未完成在前，已完成在后）
   ///
-  /// V1.1.1 起重复计划只保留「实际安排在本地今天」的那一期：
-  /// 一个每天重复的计划会提前生成过去与未来上百条实例，全都塞进四象限
-  /// 会让一个系列霸占整个格子。过滤放在数据组装层而不是渲染层，
-  /// 页面拿到的就是该显示的集合，计数与列表自然一致。
+  /// V1.1.1 只对重复计划做了日期过滤，普通计划仍是「全部日期」，
+  /// 于是上周做完的事会一直挂在今天的格子里。V1.1.2 起统一按 [range]
+  /// 过滤：日 / 周 / 月三种范围共用同一套口径，已完成沉到格子末尾。
   ///
-  /// 普通计划（非重复）完全不受影响，仍是 V1.1.0 的「全部日期」口径。
-  List<PlanEntry> plansInQuadrant(Quadrant quadrant) => QuadrantPlans.forQuadrant(
+  /// 过滤放在数据组装层而不是渲染层，页面拿到的就是该显示的集合，
+  /// 计数与列表自然一致。
+  List<PlanEntry> plansInQuadrant(
+    Quadrant quadrant, {
+    QuadrantRange range = QuadrantRange.day,
+  }) => QuadrantPlans.forQuadrant(
     _planRepository.readAll(),
     quadrant: quadrant,
     today: today,
+    range: range,
   );
 
   /// 指定日期是否有计划（日期条上用来打点）

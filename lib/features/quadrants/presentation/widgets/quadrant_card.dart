@@ -148,6 +148,7 @@ class _QuadrantPlanRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppPalette palette = AppPalette.of(context);
+    final AppCopy copy = CopyScope.of(context);
     final bool done = plan.isDone;
 
     return MotionPressTint(
@@ -193,7 +194,11 @@ class _QuadrantPlanRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 1),
                   Text(
-                    DateLabels.relativeTime(plan.at, today),
+                    // 未安排任务的 at 只是创建时刻的占位，显示成「今天 09:30」
+                    // 会骗人，这里直接写「未安排」。
+                    plan.scheduled
+                        ? DateLabels.relativeTime(plan.at, today)
+                        : copy.plansUnscheduledTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

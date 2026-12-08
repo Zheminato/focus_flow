@@ -468,6 +468,15 @@ class LazyCopy extends AppCopy {
   String get quadrantsLaw => '艾森豪威尔法则';
 
   @override
+  String get quadrantsRangeDay => '就看今天';
+
+  @override
+  String get quadrantsRangeWeek => '这一周';
+
+  @override
+  String get quadrantsRangeMonth => '这个月';
+
+  @override
   String quadrantName(Quadrant quadrant) {
     return switch (quadrant) {
       Quadrant.urgentImportant => '天塌了',

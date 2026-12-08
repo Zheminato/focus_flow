@@ -1,6 +1,8 @@
 import '../../features/statistics/domain/focus_stats.dart';
 import '../../features/timer/domain/pomodoro_phase.dart';
 import '../../shared/models/quadrant.dart';
+import '../../shared/models/quadrant_range.dart';
+import '../../shared/utils/date_labels.dart';
 import '../navigation/app_destination.dart';
 import '../theme/theme_preset.dart';
 import 'app_copy_style.dart';
@@ -412,6 +414,28 @@ abstract class AppCopy {
   String quadrantsDoneCount(int done);
 
   String get quadrantsLaw;
+
+  /// 范围切换上的三个短标签：日 / 周 / 月
+  String get quadrantsRangeDay;
+
+  String get quadrantsRangeWeek;
+
+  String get quadrantsRangeMonth;
+
+  /// 当前范围的日期说明，如「12月8日 · 星期一」「12月8日 – 12月14日」「2026年12月」
+  ///
+  /// 日期是事实信息，两种文案风格共用同一套写法，因此实现放在基类里，
+  /// 子类不需要各写一遍。
+  String quadrantsRangeTitle(QuadrantRange range, DateTime anchor) {
+    final DateTime start = range.startOf(anchor);
+    return switch (range) {
+      QuadrantRange.day => DateLabels.monthDayWithWeekday(start),
+      QuadrantRange.week => '${
+          DateLabels.monthDay(start)
+        } – ${DateLabels.monthDay(range.endOf(anchor).subtract(const Duration(days: 1)))}',
+      QuadrantRange.month => DateLabels.monthTitle(start),
+    };
+  }
 
   /// 象限标题（摆烂风格下是别名）
   String quadrantName(Quadrant quadrant);

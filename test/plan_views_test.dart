@@ -60,7 +60,7 @@ void main() {
     expect(find.byType(PlansPage), findsOneWidget);
   });
 
-  testWidgets('四象限分的是计划，且不限日期', (WidgetTester tester) async {
+  testWidgets('四象限默认只看今天，切到本周才包含明天的计划', (WidgetTester tester) async {
     await pumpApp(tester);
 
     await tester.tap(navItem('四象限'));
@@ -69,11 +69,16 @@ void main() {
     expect(find.byType(QuadrantsPage), findsOneWidget);
     expect(find.text('晨会：对齐本周排期'), findsOneWidget);
     expect(find.text('晚上跑步 3 公里'), findsOneWidget);
-    // 四象限是分类视图，不按日期筛掉明天的计划
-    expect(find.text('牙科复诊'), findsOneWidget);
+    // V1.1.2 起四象限有自己的范围，默认是「今天」，明天的事不进来
+    expect(find.text('牙科复诊'), findsNothing);
     // 计时项不参与分类
     expect(find.text('完成产品需求文档 v2'), findsNothing);
     expect(find.text('整理本周复盘笔记'), findsNothing);
+
+    // 切到「本周」之后，明天那条就出现了
+    await tester.tap(find.text('本周'));
+    await tester.pumpAndSettle();
+    expect(find.text('牙科复诊'), findsOneWidget);
   });
 
   testWidgets('在四象限点一下计划就标成完成', (WidgetTester tester) async {

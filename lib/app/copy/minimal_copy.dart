@@ -459,6 +459,15 @@ class MinimalCopy extends AppCopy {
   String get quadrantsLaw => '艾森豪威尔法则';
 
   @override
+  String get quadrantsRangeDay => '今天';
+
+  @override
+  String get quadrantsRangeWeek => '本周';
+
+  @override
+  String get quadrantsRangeMonth => '本月';
+
+  @override
   String quadrantName(Quadrant quadrant) => quadrant.label;
 
   @override
