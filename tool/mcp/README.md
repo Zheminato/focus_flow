@@ -84,3 +84,11 @@ FOCUSFLOW_MCP_TOKEN_FILE = "C:/path/to/focusflow-data/mcp/token"
 - **普通任务与收集箱：** `list_tasks` / `create_task` 面向普通任务，不会自动创建日历安排或提醒；`list_notes` / `create_note` 用于收集箱。需要中文智能录入时先用 `preview_plan_intake`，检查安排、截止和重复字段，再在用户确认后调用 `commit_plan_intake`。
 - **其他能力：** 还有计时、统计、倒数日、提醒和备份导出等，具体工具名、字段与能力以当前运行版本的 `tools/list` 返回为准。备份导出仍需本机确认；恢复只在 GUI 里执行。不要把已发现工具视作已经获得写入授权。
 - **多 Agent 协作建议：** 先查询再写入，先明确目标再提交；同一条计划同一时间只交给一个 Agent 写入。发生超时先按 ID 或标题确认结果，避免重复创建。
+
+## 4. 安装 Agent Skill
+
+[MCP](#2-选择连接方式) 提供工具；[FocusFlow Skill](skills/focusflow/SKILL.md) 提供授权、查重、重复规则、状态和回读的操作规范。两者需分别配置。
+
+- **Codex 本机：** 合并 [TOML 示例](examples/codex.config.toml)到用户的 Codex 配置，不覆盖已有服务器。将 `skills/focusflow` 复制到客户端支持的用户级 Skill 目录（当前 Codex 文档为 `~/.agents/skills`；按所用版本确认）。开启新会话，确认 `focusflow` Skill 与 MCP 工具均可发现。参阅 [Codex MCP](https://developers.openai.com/codex/mcp)及[技能目录](https://learn.chatgpt.com/docs/build-skills)。
+- **WorkBuddy 桌面：** 在本机连接器设置中合并 [JSON 示例](examples/workbuddy.mcp.json)。将 `skills/focusflow` 通过「专家·技能·连接器」的本地技能导入安装；也可使用该版本支持的用户级 Skill 目录。不同 WorkBuddy 产品与版本的配置不一定共用。刷新或新开会话并核对工具发现后才算连通。
+- 示例中的三条路径必须换成本机值。令牌只有在本机受保护的文件中保存，不能把文件内容写入示例、聊天或公共仓库。Skill 不代表写权限，不要测试创建正式任务。

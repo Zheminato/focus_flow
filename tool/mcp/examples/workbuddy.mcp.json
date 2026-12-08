@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "focusflow": {
+      "type": "stdio",
+      "command": "C:/tools/flutter/bin/cache/dart-sdk/bin/dart.exe",
+      "args": ["run", "tool/mcp/focusflow_stdio.dart"],
+      "cwd": "C:/projects/focus_flow",
+      "env": {
+        "FOCUSFLOW_MCP_TOKEN_FILE": "C:/path/to/focusflow-data/mcp/token"
+      }
+    }
+  }
+}
